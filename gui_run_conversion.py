@@ -144,7 +144,7 @@ class DependencyManager:
     }
 
     @staticmethod
-    def check_and_setup(logger_callback):
+    def check_and_setup(logger_callback, build_quantizer=True):
         script_dir = os.path.dirname(os.path.abspath(__file__))
         for tool, url in DependencyManager.SOURCES.items():
             path = os.path.join(script_dir, tool)
@@ -154,7 +154,7 @@ class DependencyManager:
                 except Exception as e: logger_callback(f"[ERROR] Download failed: {e}")
 
         binary_name = "llama-quantize.exe" if platform.system() == "Windows" else "llama-quantize"
-        if not os.path.exists(os.path.join(script_dir, binary_name)):
+        if build_quantizer and not os.path.exists(os.path.join(script_dir, binary_name)):
             if messagebox.askyesno("Setup", f"{binary_name} not found. Build it?"):
                 threading.Thread(target=DependencyManager.build_llama_cpp, args=(script_dir, logger_callback), daemon=True).start()
 
@@ -324,8 +324,8 @@ except ImportError: TORCH_AVAILABLE = False
 
 # --- CONFIG ---
 QUANT_GROUPS = [
-    ["F16", "BF16"], ["Q2_K"], ["Q3_K_S", "Q3_K_M", "Q3_K_L"],
-    ["Q4_0", "Q4_K_S", "Q4_K_M"], ["Q5_0", "Q5_K_S", "Q5_K_M"],
+    ["F16", "BF16"], ["Q2_K"], ["Q3_K", "Q3_K_S", "Q3_K_M", "Q3_K_L"],
+    ["Q4_0", "Q4_K", "Q4_K_S", "Q4_K_M"], ["Q5_0", "Q5_K", "Q5_K_S", "Q5_K_M"],
     ["Q6_K", "Q8_0"], ["FP8_E5M2", "FP8_E5M2 (All)"], ["FP8_E4M3FN", "FP8_E4M3FN (All)"],
     ["MODEL", "VAE", "CLIP"],
 ]
@@ -519,6 +519,11 @@ class ConverterApp:
         self.shutdown_var = tk.BooleanVar(value=False)
         self.keep_dequant_var = tk.BooleanVar(value=False)
         self.keep_convert_var = tk.BooleanVar(value=False)
+        self.gguf_backend = tk.StringVar(value="stable-diffusion.cpp")
+        sd_name = "sd-cli.exe" if platform.system() == "Windows" else "sd-cli"
+        self.sd_cli_path = tk.StringVar(value=os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "stable-diffusion.cpp", sd_name))
         
         # Grid Storage
         self.quant_vars_gen = {}
@@ -535,13 +540,14 @@ class ConverterApp:
         self.current_process = None
         self.stop_requested = False
         self.progress_window = None
+        self.tools_busy = False
         self.quant_cmd = self.get_quantize_command()
 
         # 3. Build UI and Load settings
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self._setup_ui()
         self._setup_logging()
-        DependencyManager.check_and_setup(logging.info)
+        DependencyManager.check_and_setup(logging.info, build_quantizer=False)
         self.root.after(100, self.process_queue)
         self.load_settings(self.settings_file, silent=True)
     
@@ -747,6 +753,19 @@ class ConverterApp:
         tk.Entry(f_env, textvariable=self.python_path_var, bg=c["entry_bg"], fg=c["entry_fg"], insertbackground=c["entry_fg"]).pack(side="left", fill="x", expand=True, padx=(0,5))
         tk.Button(f_env, text="Browse...", bg=c["btn_bg"], fg=c["btn_fg"], command=self.browse_python).pack(side="left", padx=2)
         tk.Button(f_env, text="Restart", bg=c["btn_bg"], fg=c["btn_fg"], command=self.restart).pack(side="left", padx=2)
+
+        f_backend = tk.LabelFrame(self.content_frame, text="GGUF conversion backend", padx=5, pady=5,
+                                  bg=c["frame_bg"], fg=c["label_fg"])
+        f_backend.pack(fill="x", padx=5, pady=5)
+        ttk.Combobox(f_backend, textvariable=self.gguf_backend, state="readonly",
+                     values=["stable-diffusion.cpp", "City96"]).pack(anchor="w")
+        tk.Entry(f_backend, textvariable=self.sd_cli_path, bg=c["entry_bg"],
+                 fg=c["entry_fg"]).pack(side="left", fill="x", expand=True)
+        tk.Button(f_backend, text="Browse sd-cli...", command=self.browse_sd_cli).pack(side="left")
+        tk.Button(f_backend, text="Download / install sd.cpp", command=lambda: self.check_tool_updates(True)).pack(side="left", padx=2)
+        tk.Button(f_backend, text="Check for updates", command=self.check_tool_updates).pack(side="left", padx=2)
+        tk.Label(f_backend, text="sd.cpp: Q3_K/Q4_K/Q5_K; City96: _S/_M/_L presets",
+                 bg=c["frame_bg"], fg=c["fg"]).pack(side="left", padx=5)
 
         # 2. Output
         f_mode = tk.LabelFrame(self.content_frame, text="2. Local Output Configuration", padx=5, pady=5, bg=c["frame_bg"], fg=c["label_fg"])
@@ -1134,11 +1153,28 @@ class ConverterApp:
 
     def start_thread(self):
         if self.is_running: return
+        if self.tools_busy:
+            return messagebox.showinfo("Tool updates", "Wait for the dependency check/install to finish.")
         if not self.source_files: return messagebox.showerror("Error", "No files")
         
         gen = [q for q, v in self.quant_vars_gen.items() if v.get()]
         up_only = [q for q, v in self.quant_vars_up.items() if v.get()]
         if not gen and not up_only: return messagebox.showerror("Error", "Select at least one Generate or Upload option.")
+        gguf_gen = [q for q in gen if q not in ("MODEL", "VAE", "CLIP") and not q.startswith("FP8")]
+        if gguf_gen:
+            if self.gguf_backend.get() == "stable-diffusion.cpp":
+                if not os.path.isfile(self.sd_cli_path.get()):
+                    self.check_tool_updates(True)
+                    return
+                unsupported = [q for q in gguf_gen if q.endswith(("_S", "_M", "_L"))]
+                if unsupported:
+                    return messagebox.showerror("Unsupported sd.cpp presets",
+                        "Use Q3_K, Q4_K or Q5_K instead of City96 mixed presets: " + ", ".join(unsupported))
+            else:
+                if any(q in ("Q3_K", "Q4_K", "Q5_K") for q in gguf_gen):
+                    return messagebox.showerror("City96 presets", "Select a City96 _S/_M/_L preset instead.")
+                DependencyManager.check_and_setup(logging.info)
+                self.quant_cmd = self.get_quantize_command()
         
         self.stop_requested = False
         
@@ -1146,8 +1182,8 @@ class ConverterApp:
         SORT_ORDER = [
             "MODEL", "VAE", "CLIP", 
             "FP8_E4M3FN", "FP8_E4M3FN (All)", "FP8_E5M2", "FP8_E5M2 (All)",
-            "Q2_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K_S", "Q4_K_M", 
-            "Q5_0", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16"
+            "Q2_K", "Q3_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K", "Q4_K_S", "Q4_K_M",
+            "Q5_0", "Q5_K", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16"
         ]
         
         components = ["MODEL", "VAE", "CLIP"]
@@ -1308,8 +1344,8 @@ class ConverterApp:
                 if do_gguf_file:
                     raw_combined = gen_list + up_list
                     unique_tasks = list(set(raw_combined))
-                    gguf_order = ["Q2_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K_S", "Q4_K_M", 
-                                "Q5_0", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16"]
+                    gguf_order = ["Q2_K", "Q3_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K", "Q4_K_S", "Q4_K_M",
+                                "Q5_0", "Q5_K", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16"]
                     raw_combined = gen_list + up_list
                     all_gguf_active = [q for q in gguf_order if q in raw_combined]
                     if all_gguf_active:
@@ -1318,7 +1354,9 @@ class ConverterApp:
                         if gguf_gen_needed:
                             if self.stop_requested: break
                             self.msg_queue.put(("UPDATE_GRID", model_base, "GGUF Prep", "RUNNING"))
-                            if f.lower().endswith(".safetensors"):
+                            if self.gguf_backend.get() == "stable-diffusion.cpp":
+                                gguf_src = f
+                            elif f.lower().endswith(".safetensors"):
                                 curr = f
                                 dq = os.path.join(out_dir, f"{name}-dequant.safetensors")
                                 if os.path.exists("dequantize_fp8v2.py"):
@@ -1335,6 +1373,13 @@ class ConverterApp:
                             if self.stop_requested: break
                             self.msg_queue.put(("UPDATE_GRID", model_base, q, "RUNNING"))
                             expected_path = os.path.join(out_dir, f"{name}-{q}.gguf")
+                            if q in gen_list and self.gguf_backend.get() == "stable-diffusion.cpp":
+                                if self.run_sd_conversion(f, expected_path, q):
+                                    generated_files.append(expected_path)
+                                    self.msg_queue.put(("UPDATE_GRID", model_base, q, "DONE"))
+                                else:
+                                    self.msg_queue.put(("UPDATE_GRID", model_base, q, "ERROR"))
+                                continue
                             if q in gen_list:
                                 if not gguf_src: 
                                     self.msg_queue.put(("UPDATE_GRID", model_base, q, "SKIP"))
@@ -1476,8 +1521,8 @@ class ConverterApp:
             UPLOAD_ORDER = [
                 "MODEL", "VAE", "CLIP", 
                 "FP8_E4M3FN", "FP8_E4M3FN (All)", "FP8_E5M2", "FP8_E5M2 (All)",
-                "Q2_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K_S", "Q4_K_M", 
-                "Q5_0", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16"
+                "Q2_K", "Q3_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K", "Q4_K_S", "Q4_K_M",
+                "Q5_0", "Q5_K", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16"
             ]
 
             # Sort the tasks based on the UPLOAD_ORDER index
@@ -1592,6 +1637,118 @@ class ConverterApp:
             if log_file: log_file.close()
             self.current_process = None
 
+    def check_tool_updates(self, install_sd=False):
+        if self.is_running or self.tools_busy:
+            return messagebox.showinfo("Tool updates", "Wait for the current operation to finish.")
+        import tool_updates
+        self.tools_busy = True
+        directory = os.path.dirname(os.path.abspath(__file__))
+        selected = self.sd_cli_path.get()
+        check_sd = install_sd or self.gguf_backend.get() == "stable-diffusion.cpp"
+        selected_tools = []
+        if not install_sd:
+            if self.gguf_backend.get() == "City96":
+                selected_tools.extend(["convert.py", "lcpp.patch", "fix_5d_tensors.py", "dequantize_fp8v2.py"])
+            if any(self.quant_vars_gen.get(q) and self.quant_vars_gen[q].get()
+                   for q in ("MODEL", "VAE", "CLIP")):
+                selected_tools.append("extract_components.py")
+            if self.do_upload.get():
+                selected_tools.append("upload_to_hf.py")
+        sources = {name: DependencyManager.SOURCES[name] for name in selected_tools}
+
+        def finish_error(error):
+            self.tools_busy = False
+            messagebox.showerror("Tool updates", str(error))
+
+        def install( release, asset, changes, do_sd):
+            def worker():
+                try:
+                    executable = tool_updates.install_release(directory, release, asset) if do_sd else None
+                    backup = tool_updates.install_scripts(directory, changes) if changes else None
+                    def done():
+                        self.tools_busy = False
+                        if executable:
+                            self.sd_cli_path.set(executable)
+                            self.save_settings(self.settings_file)
+                        text = "Update completed."
+                        if backup:
+                            text += f"\nPrevious helpers backed up to:\n{backup}\nRestart the GUI to reload imported helpers."
+                        if "lcpp.patch" in changes:
+                            text += "\nCity96 patch changed: rebuild its quantizer separately to apply it."
+                        messagebox.showinfo("Tool updates", text)
+                    self.root.after(0, done)
+                except Exception as exc:
+                    self.root.after(0, lambda error=exc: finish_error(error))
+            threading.Thread(target=worker, daemon=True).start()
+
+        def confirm(release, asset, changes, errors, release_error):
+            current = tool_updates.installed_release(selected)
+            do_sd = release is not None and (install_sd or current != release["tag_name"])
+            lines = []
+            if release:
+                lines.append(f"Latest sd.cpp CPU: {release['tag_name']}")
+                lines.append(f"Selected installation: {current or 'unmanaged / version unknown'}")
+                if do_sd:
+                    lines.append("Install the complete CPU release (executable and libraries) into a new managed folder.")
+            if release_error:
+                lines.append(f"sd.cpp check failed: {release_error}")
+            if changes:
+                lines.append("\nMissing or different upstream helpers:\n" + "\n".join(changes))
+                lines.append("Local edits may be replaced; existing files will be backed up.")
+            if errors:
+                lines.append("\nHelper check failures:\n" + "\n".join(errors))
+            if not do_sd and not changes:
+                self.tools_busy = False
+                messagebox.showinfo("Tool updates", "\n".join(lines + ["No installable updates found."]))
+                return
+            lines.append("\nInstall the items listed above?")
+            if messagebox.askyesno("Tool updates", "\n".join(lines)):
+                install(release, asset, changes, do_sd)
+            else:
+                self.tools_busy = False
+
+        def check():
+            release, asset, release_error = None, None, None
+            if check_sd:
+                try:
+                    release, asset = tool_updates.latest_release()
+                except Exception as exc:
+                    release_error = str(exc)
+            changes, errors = tool_updates.script_changes(directory, sources)
+            self.root.after(0, lambda: confirm(release, asset, changes, errors, release_error))
+        logging.info("Checking upstream tools for updates...")
+        threading.Thread(target=check, daemon=True).start()
+
+    def browse_sd_cli(self):
+        path = filedialog.askopenfilename(title="Select sd-cli executable")
+        if path:
+            self.sd_cli_path.set(path)
+
+    def run_sd_conversion(self, source, destination, quant):
+        # Use the selected output directory and model/quantization filename directly.
+        if os.path.abspath(source) == os.path.abspath(destination):
+            logging.error("Conversion output must not overwrite its source.")
+            return False
+        if os.path.exists(destination):
+            logging.error(f"Output already exists; refusing to overwrite: {destination}")
+            return False
+        completed = False
+        try:
+            dtype = quant.lower() if "_K" not in quant else quant.lower().replace("_k", "_K")
+            cmd = [self.sd_cli_path.get(), "-M", "convert", "-m", source,
+                   "-o", destination, "--type", dtype, "-v"]
+            if not self.run_cmd(cmd) or self.stop_requested:
+                return False
+            if not os.path.isfile(destination) or os.path.getsize(destination) == 0:
+                logging.error("sd-cli produced no output.")
+                return False
+            completed = True
+            logging.info(f"Saved GGUF: {destination}")
+            return True
+        finally:
+            if not completed and os.path.exists(destination):
+                os.remove(destination)
+
     def save_settings(self, f):
         # Prepare custom file data for JSON (convert StringVars to strings)
         serializable_custom_data = {}
@@ -1609,6 +1766,8 @@ class ConverterApp:
 
         d = {
             "python": self.python_path_var.get(), 
+            "gguf_backend": self.gguf_backend.get(),
+            "sd_cli_path": self.sd_cli_path.get(),
             "out": self.out_dir_var.get(),
             "out_mode": self.out_mode_var.get(), 
             "up_mode": self.upload_mode_var.get(),
@@ -1643,6 +1802,9 @@ class ConverterApp:
                 d = json.load(jf)
             
             # 1. Basic Variables
+            if d.get("gguf_backend") in ("City96", "stable-diffusion.cpp"):
+                self.gguf_backend.set(d["gguf_backend"])
+            if "sd_cli_path" in d: self.sd_cli_path.set(d["sd_cli_path"])
             if "python" in d: self.python_path_var.set(d["python"])
             if "out" in d: self.out_dir_var.set(d["out"])
             if "token" in d: self.hf_token.set(d["token"])

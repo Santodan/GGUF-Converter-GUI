@@ -48,6 +48,45 @@ The script should download all the dependencies and compile `llama-quantize` in 
 - If you want to use an existing python environmnet, you will need to activate that environmnet before running the `gui_run_conversion.py`
 
 # Utils
+
+## GGUF conversion backends
+
+Choose **stable-diffusion.cpp** (default) or **City96** in the GUI.
+For sd.cpp, extract its Windows/Linux release with its accompanying libraries,
+then browse to `sd-cli.exe` / `sd-cli`. A sibling `stable-diffusion.cpp` folder is
+detected by default. No llama.cpp quantizer build is needed for this backend.
+
+sd.cpp converts directly from the source, without the City96 dequantization or
+5D repair steps. Select `Q3_K`, `Q4_K`, or `Q5_K` for its base K-quants;
+the `_S`/`_M`/`_L` mixed presets remain City96-only. Both backends offer
+`Q2_K`, `Q4_0`, `Q5_0`, `Q6_K`, `Q8_0`, `F16`, and `BF16` selections.
+sd.cpp performs actual F16/BF16 conversion; the legacy City96 floating-point
+path retains its existing intermediate-copy behavior.
+
+Backend and executable path are saved with settings. Component extraction,
+FP8 generation, Hugging Face destinations and upload/cleanup selections are
+unchanged. Extraction still depends on the checkpoint containing the components
+and on the extraction script supporting their names. Model/loader compatibility
+must be checked separately; no backend supports every architecture.
+
+Use **Download / install sd.cpp** to install the latest official CPU release,
+including its libraries. The updater verifies GitHub's SHA256 asset digest and
+installs into a new `tools/stable-diffusion.cpp/cpu-*` directory, leaving existing
+installations untouched. The selected executable path is then saved.
+Automatic binary selection supports Windows x64 and Linux x64; Linux users must
+check the release's distribution/runtime requirements. Other platforms can use Browse.
+
+**Check for updates** checks only the selected GGUF backend (sd.cpp releases or
+City96 conversion helpers), plus extraction when MODEL/VAE/CLIP generation is
+selected and the uploader when uploading is enabled. **Download / install sd.cpp**
+checks only the sd.cpp release. Installation always
+requires confirmation. Different helper contents may indicate local edits rather
+than a newer upstream version; replaced helpers are backed up in a unique
+`helpers-backup-*` folder. Restart after helper updates. Updating `lcpp.patch`
+does not rebuild the City96 quantizer; that remains a separate operation.
+Manually extracted sd.cpp installations have an unknown version until installed
+through this manager. Release checks require GitHub access and may be rate-limited.
+
 In the `Utils` folder there are some scripts that I used to help me in my curse to this point, they aren't needed, but they are there in case it is useful.
 If you want to run the tool in RunPod, you can follow the steps in the [RunPod-Guideline](Utils/RunPod-Guideline.md)
 

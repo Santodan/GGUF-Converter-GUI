@@ -10,6 +10,8 @@
 !/dequantize_fp8v2.py
 !/extract_components.py
 !/gui_run_conversion.py
+!/tool_updates.py
+!/test_tool_updates.py
 !/requirements.txt
 !/start_gui.bat
 !/upload_to_hf.py
