@@ -123,6 +123,83 @@ import web_ui
             self.assertTrue(src.is_file())
             self.assertTrue(any(event[1][0] == "UPDATE_GRID" for event in app.events.since(0)))
 
+    def test_every_sd_format_runs_through_shared_queue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "model.safetensors"
+            src.write_bytes(b"fixture")
+            cli = Path(directory) / "sd-cli"
+            cli.touch()
+            formats = list(self.engine.SD_GGUF_TYPES)
+            config = {"files": [str(src)], "create": formats, "keep": formats,
+                      "sd_cli_path": str(cli), "out_dir_var": directory}
+            app = web_ui.Application(self.engine)
+            app.validate(config)
+            job = web_ui.BrowserJob(self.engine, config, app.events)
+            seen = []
+            def command(cmd):
+                seen.append(cmd)
+                Path(cmd[cmd.index("-o") + 1]).write_bytes(b"GGUFfixture")
+                return True
+            job.run_cmd = command
+            job.run_main_logic(formats, [])
+            self.assertEqual(len(seen), len(formats))
+            self.assertEqual({cmd[cmd.index("--type") + 1] for cmd in seen},
+                             set(self.engine.SD_GGUF_TYPES.values()))
+            for quant in formats:
+                self.assertTrue((Path(directory) / f"model-{quant}.gguf").is_file())
+                self.assertTrue(job._check_file_match_quant(f"model-{quant}.gguf", quant))
+            self.assertTrue(src.is_file())
+
+    def test_explicit_backend_types_distinguish_iq_from_mixed_presets(self):
+        meta = web_ui.Application(self.engine).metadata()
+        self.assertIn("IQ1_S", meta["backend_formats"]["stable-diffusion.cpp"])
+        self.assertIn("IQ1_M", meta["backend_formats"]["stable-diffusion.cpp"])
+        self.assertNotIn("Q4_K_M", meta["backend_formats"]["stable-diffusion.cpp"])
+        self.assertNotIn("IQ1_S", meta["backend_formats"]["City96"])
+        self.assertEqual(len(meta["groups"]), len(meta["group_titles"]))
+
+    def test_convrot_queue_upload_routing_and_keep_without_sd_cli(self):
+        if not self.engine.TORCH_AVAILABLE:
+            self.skipTest("optional torch/safetensors not installed")
+        import torch
+        from safetensors.torch import save_file
+        import convrot_export
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "model.safetensors"
+            save_file({"layers.0.proj.qkv.weight": torch.randn(4, 256)}, str(src))
+            formats = list(self.engine.CONVROT_TYPES)
+            config = {"files": [str(src)], "create": formats, "keep": formats,
+                      "out_dir_var": directory, "sd_cli_path": ""}
+            app = web_ui.Application(self.engine)
+            app.validate(config)  # No sd.cpp/City96 executable is needed.
+            job = web_ui.BrowserJob(self.engine, config, app.events)
+            calls = []
+            def command(cmd):
+                calls.append(cmd)
+                if "--format" in cmd:
+                    convrot_export.export(cmd[cmd.index("--src") + 1],
+                                          cmd[cmd.index("--dst") + 1],
+                                          cmd[cmd.index("--format") + 1])
+                return True
+            job.run_cmd = command
+            job.run_main_logic(formats, [])
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(all((Path(directory) / f"model-{q}.safetensors").is_file() for q in formats))
+            self.assertFalse(any(event[1][0] == "UPDATE_GRID" and event[1][2] == "GGUF Prep"
+                                 for event in app.events.since(0)))
+            calls.clear()
+            job.do_upload.set(True)
+            job.hf_repo_fp8.set("user/safetensors")
+            job.hf_repo_gguf.set("user/gguf")
+            files = [str(Path(directory) / f"model-{q}.safetensors") for q in formats]
+            with patch.object(self.engine, "UPLOADER_AVAILABLE", True):
+                job.handle_upload_cleanup({"name": "model", "files": files,
+                                           "model_display": src.name, "src_path": str(src)},
+                                          formats, formats, "global", "flat", True, True)
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(all(cmd[cmd.index("--repo") + 1] == "user/safetensors" for cmd in calls))
+            self.assertTrue(all(Path(path).exists() for path in files))
+
     def test_cleanup_never_removes_source(self):
         with tempfile.TemporaryDirectory() as directory:
             src = Path(directory) / "model-Q6_K.gguf"

@@ -13,6 +13,8 @@
 !/tool_updates.py
 !/test_tool_updates.py
 !/web_ui.py
+!/convrot_export.py
+!/test_convrot_export.py
 !/test_web_ui.py
 !/web/
 !/start_web.bat

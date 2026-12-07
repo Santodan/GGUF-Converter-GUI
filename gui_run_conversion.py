@@ -335,11 +335,35 @@ except ImportError: TORCH_AVAILABLE = False
 
 # --- CONFIG ---
 QUANT_GROUPS = [
-    ["F16", "BF16"], ["Q2_K"], ["Q3_K", "Q3_K_S", "Q3_K_M", "Q3_K_L"],
-    ["Q4_0", "Q4_K", "Q4_K_S", "Q4_K_M"], ["Q5_0", "Q5_K", "Q5_K_S", "Q5_K_M"],
+    ["F32", "F16", "BF16"], ["Q1_0", "Q2_0", "Q2_K"], ["Q3_K", "Q3_K_S", "Q3_K_M", "Q3_K_L"],
+    ["Q4_0", "Q4_1", "Q4_K", "Q4_K_S", "Q4_K_M"], ["Q5_0", "Q5_1", "Q5_K", "Q5_K_S", "Q5_K_M"],
     ["Q6_K", "Q8_0"], ["FP8_E5M2", "FP8_E5M2 (All)"], ["FP8_E4M3FN", "FP8_E4M3FN (All)"],
     ["MODEL", "VAE", "CLIP"],
+    ["IQ1_S", "IQ1_M", "IQ2_XXS", "IQ2_XS", "IQ2_S"],
+    ["IQ3_XXS", "IQ3_S", "IQ4_NL", "IQ4_XS"],
+    ["TQ1_0", "TQ2_0", "MXFP4", "NVFP4", "F8_E4M3"],
+    ["INT8_CONVROT", "INT4_CONVROT"],
 ]
+QUANT_GROUP_TITLES = [
+    "Floating point", "Compact", "3-bit", "4-bit", "5-bit", "High precision",
+    "FP8 · E5M2 (safetensors)", "FP8 · E4M3FN (safetensors)", "Extract components",
+    "IQ · 1/2-bit", "IQ · 3/4-bit", "Ternary / float formats",
+    "ConvRot safetensors · experimental",
+]
+CONVROT_TYPES = ("INT8_CONVROT", "INT4_CONVROT")
+# Explicit lists: IQ1_S / IQ1_M are real sd.cpp types, not City96 mixed presets.
+CITY96_GGUF_TYPES = {
+    "F16", "BF16", "Q2_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0",
+    "Q4_K_S", "Q4_K_M", "Q5_0", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0",
+}
+SD_GGUF_TYPES = {
+    q: q.lower().replace("_k", "_K")
+    for group in QUANT_GROUPS for q in group
+    if not q.startswith("FP8") and q not in ("MODEL", "VAE", "CLIP") and q not in CONVROT_TYPES
+    and q not in {"Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_K_S", "Q4_K_M", "Q5_K_S", "Q5_K_M"}
+}
+GGUF_ORDER = list(dict.fromkeys(q for group in QUANT_GROUPS for q in group
+                               if q in SD_GGUF_TYPES or q in CITY96_GGUF_TYPES))
 
 if TORCH_AVAILABLE:
     class FP8Quantizer:
@@ -1227,19 +1251,24 @@ class ConverterApp:
         gen = [q for q, v in self.quant_vars_gen.items() if v.get()]
         up_only = [q for q, v in self.quant_vars_up.items() if v.get()]
         if not gen and not up_only: return messagebox.showerror("Error", "Select at least one Generate or Upload option.")
-        gguf_gen = [q for q in gen if q not in ("MODEL", "VAE", "CLIP") and not q.startswith("FP8")]
+        gguf_gen = [q for q in gen if q in GGUF_ORDER]
+        if any(q in CONVROT_TYPES for q in gen):
+            if not TORCH_AVAILABLE:
+                return messagebox.showerror("ConvRot", "Install torch and safetensors for CPU ConvRot export.")
+            if not messagebox.askyesno("Experimental ConvRot", "Export experimental ConvRot safetensors? Use original floating-point inputs and a compatible loader. Inference quality is not yet validated."):
+                return
         if gguf_gen:
             if self.gguf_backend.get() == "stable-diffusion.cpp":
                 if not os.path.isfile(self.sd_cli_path.get()):
                     self.check_tool_updates(True)
                     return
-                unsupported = [q for q in gguf_gen if q.endswith(("_S", "_M", "_L"))]
+                unsupported = [q for q in gguf_gen if q not in SD_GGUF_TYPES]
                 if unsupported:
                     return messagebox.showerror("Unsupported sd.cpp presets",
                         "Use Q3_K, Q4_K or Q5_K instead of City96 mixed presets: " + ", ".join(unsupported))
             else:
-                if any(q in ("Q3_K", "Q4_K", "Q5_K") for q in gguf_gen):
-                    return messagebox.showerror("City96 presets", "Select a City96 _S/_M/_L preset instead.")
+                if any(q not in CITY96_GGUF_TYPES for q in gguf_gen):
+                    return messagebox.showerror("City96 presets", "Select stable-diffusion.cpp for these formats.")
                 DependencyManager.check_and_setup(logging.info)
                 self.quant_cmd = self.get_quantize_command()
         
@@ -1249,8 +1278,7 @@ class ConverterApp:
         SORT_ORDER = [
             "MODEL", "VAE", "CLIP", 
             "FP8_E4M3FN", "FP8_E4M3FN (All)", "FP8_E5M2", "FP8_E5M2 (All)",
-            "Q2_K", "Q3_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K", "Q4_K_S", "Q4_K_M",
-            "Q5_0", "Q5_K", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16"
+            *CONVROT_TYPES, *GGUF_ORDER
         ]
         
         components = ["MODEL", "VAE", "CLIP"]
@@ -1265,7 +1293,7 @@ class ConverterApp:
             steps.append("Extracting")
 
         # 2. GGUF Prep Step (Only if generating actual GGUF quants)
-        gguf_gen_needed = [q for q in gen if q not in fp8_variants and q not in components]
+        gguf_gen_needed = [q for q in gen if q in GGUF_ORDER]
         if gguf_gen_needed: 
             steps.append("GGUF Prep")
         
@@ -1407,12 +1435,36 @@ class ConverterApp:
                             generated_files.append(expected_path)
                             self.msg_queue.put(("UPDATE_GRID", model_base, q, "DONE"))
 
+                # CPU-only safetensors ConvRot export, independent of GGUF backend.
+                if do_fp8_file:
+                    for q in CONVROT_TYPES:
+                        if self.stop_requested: break
+                        if q not in gen_list and q not in up_list: continue
+                        expected_path = os.path.join(out_dir, f"{name}-{q}.safetensors")
+                        self.msg_queue.put(("UPDATE_GRID", model_base, q, "RUNNING"))
+                        if q in gen_list:
+                            if os.path.exists(expected_path):
+                                logging.error(f"ConvRot output exists; refusing overwrite: {expected_path}")
+                                self.msg_queue.put(("UPDATE_GRID", model_base, q, "ERROR"))
+                                continue
+                            cmd = [sys.executable, "-u", os.path.join(os.path.dirname(__file__), "convrot_export.py"),
+                                   "--src", f, "--dst", expected_path, "--format", q]
+                            ok = self.run_cmd(cmd)
+                            if not ok or self.stop_requested:
+                                if os.path.isfile(expected_path): os.remove(expected_path)
+                                self.msg_queue.put(("UPDATE_GRID", model_base, q, "CANCEL" if self.stop_requested else "ERROR"))
+                                continue
+                        if os.path.isfile(expected_path):
+                            generated_files.append(expected_path)
+                            self.msg_queue.put(("UPDATE_GRID", model_base, q, "DONE"))
+                        else:
+                            self.msg_queue.put(("UPDATE_GRID", model_base, q, "SKIP"))
+
                 # --- GGUF Logic ---
                 if do_gguf_file:
                     raw_combined = gen_list + up_list
                     unique_tasks = list(set(raw_combined))
-                    gguf_order = ["Q2_K", "Q3_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K", "Q4_K_S", "Q4_K_M",
-                                "Q5_0", "Q5_K", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16"]
+                    gguf_order = GGUF_ORDER
                     raw_combined = gen_list + up_list
                     all_gguf_active = [q for q in gguf_order if q in raw_combined]
                     if all_gguf_active:
@@ -1510,6 +1562,7 @@ class ConverterApp:
             messagebox.showinfo(title, message)
 
     def _check_file_match_quant(self, fname, q):
+        if q in CONVROT_TYPES: return fname.endswith(f"-{q}.safetensors")
         if q == "MODEL": return fname.endswith("_model.safetensors")
         if q == "VAE":   return fname.endswith("_vae.safetensors")
         if q == "CLIP":  
@@ -1594,8 +1647,7 @@ class ConverterApp:
             UPLOAD_ORDER = [
                 "MODEL", "VAE", "CLIP", 
                 "FP8_E4M3FN", "FP8_E4M3FN (All)", "FP8_E5M2", "FP8_E5M2 (All)",
-                "Q2_K", "Q3_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K", "Q4_K_S", "Q4_K_M",
-                "Q5_0", "Q5_K", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16"
+                *CONVROT_TYPES, *GGUF_ORDER
             ]
 
             # Sort the tasks based on the UPLOAD_ORDER index
@@ -1809,7 +1861,7 @@ class ConverterApp:
             return False
         completed = False
         try:
-            dtype = quant.lower() if "_K" not in quant else quant.lower().replace("_k", "_K")
+            dtype = SD_GGUF_TYPES[quant]
             cmd = [self.sd_cli_path.get(), "-M", "convert", "-m", source,
                    "-o", destination, "--type", dtype, "-v"]
             if not self.run_cmd(cmd) or self.stop_requested:

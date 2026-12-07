@@ -39,6 +39,7 @@
   </section>
   <section class="page" id="formats" hidden>
     <p class="lead">Choose a balance of size, precision and compatibility.</p>
+    <p class="hint"><strong>GGUF vs safetensors:</strong> F8_E4M3 GGUF and FP8_E4M3FN safetensors use the same precision family, but different containers and tensor-selection rules. Pick the file type your loader supports. INT8/INT4 ConvRot are experimental safetensors exports—not GGUF types. They use CPU PyTorch, not ROCm/Triton, and keep embeddings, sensitive and unrecognized layers floating-point. INT4 requires a compatible ConvRot loader; smaller files do not guarantee faster inference.</p>
     <article class="card"><div class="card-heading"><div><h2>Conversion backend</h2><p>sd.cpp supports MOSS and a broad range of image/video models.</p></div><select id="gguf_backend" aria-label="Backend"><option>stable-diffusion.cpp</option><option>City96</option></select></div>
       <div class="presets"><span>Quick selection</span><button data-preset="Q6_K">Q6_K · balanced</button><button data-preset="Q8_0">Q8_0 · high precision</button><button data-preset="clear">Clear all</button></div>
       <div class="input-row"><input id="preset-name" placeholder="Name this selection, e.g. My upload formats" aria-label="Favorite selection name"><button id="save-preset">Save selection</button></div>
@@ -57,8 +58,8 @@
         <label>Routing<select id="upload_mode_var"><option value="global">Shared repositories below</option><option value="custom">Custom repositories per model</option></select></label>
         <label>GGUF repository<input id="hf_repo_gguf" placeholder="username/model-GGUF"></label>
         <label>GGUF remote folder<input id="hf_dest_gguf" placeholder="Optional subfolder"></label>
-        <label>Safetensors / FP8 repository<input id="hf_repo_fp8" placeholder="username/model"></label>
-        <label>Safetensors / FP8 remote folder<input id="hf_dest_fp8" placeholder="Optional subfolder"></label>
+        <label>Safetensors repository (FP8 / INT8 / INT4)<input id="hf_repo_fp8" placeholder="username/model"></label>
+        <label>Safetensors remote folder<input id="hf_dest_fp8" placeholder="Optional subfolder"></label>
       </div>
       <div id="publish-routing" hidden><h3>Repositories per model</h3><p>Empty fields inherit the shared values above. Choose a repository or type its full name.</p><div id="repo-routing"></div></div>
     </article>

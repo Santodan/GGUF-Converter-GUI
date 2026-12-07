@@ -17,6 +17,69 @@ library and reuses the existing conversion engine.
 
 ### Favorite selections and progress
 
+#### FP8 containers and experimental INT8 / INT4 ConvRot
+
+Format rows explicitly label **GGUF** versus **safetensors**. F8_E4M3 GGUF and
+the existing FP8_E4M3FN safetensors share a floating-point precision family,
+but use different containers and tensor-selection policies—not interchangeable files.
+
+**INT8_CONVROT** and **INT4_CONVROT** are separate, experimental safetensors
+exporters. They run on **CPU** with `torch` and `safetensors`; no ROCm, CUDA,
+ComfyUI, Triton or SciPy installation is needed for export. The UI itself
+still has no additional dependencies. They work independently of the selected
+GGUF backend and upload to the **Safetensors repository** with the existing
+per-model routing and Keep controls.
+
+Use original BF16/F16/F32 safetensors, not GGUF, FP8, or already-scaled/quantized
+checkpoints. The exporter preserves tensor names and source metadata, applies
+regular H256 rotation to recognized common linear weights with compatible input
+widths, and stores F32 per-output-row scales plus U8 `comfy_quant` JSON.
+INT8 uses `int8_tensorwise`; INT4 uses `convrot_w4a4` with two signed nibbles per
+byte (even input column in the low nibble). Biases, embeddings, conditioning,
+known text/VAE components and unrecognized/incompatible matrices stay unchanged.
+This conservative policy is **not identical** to the custom node's model-aware
+module selection, and does not guarantee every model is supported.
+
+Outputs are `<model>-INT8_CONVROT.safetensors` and
+`<model>-INT4_CONVROT.safetensors`. Existing files are not overwritten.
+RAM must accommodate the output checkpoint plus tensor conversion temporaries;
+no GPU VRAM is used. Cancelling via the UI removes a partial new output.
+
+Load using a matching ConvRot-aware loader. Native ComfyUI INT8 support and
+custom-node INT4 support are not interchangeable promises: verify your installed
+loader version. sd.cpp documents both schemas, but upstream-GGML builds reject
+them. No full-model inference or image-quality validation has been performed for
+this new exporter; use it experimentally and compare against your original model.
+
+For large matrices, INT8 weights plus one F32 scale per output row approach
+8 bits/weight, versus Q8_0's 8.5 bits/weight. This can save roughly 6% on the
+quantized matrices, not necessarily on the entire model. Speed depends on runtime,
+GPU/kernel support, activation quantization and rotation overhead; neither equal
+quality nor equal/faster inference is guaranteed. INT4 can lose substantially more quality.
+
+References: [sd.cpp checkpoint contract](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/guides/int8_convrot.md),
+[patientx node](https://github.com/patientx/ComfyUI-INT8-Fast-ROCM)
+(format investigation pinned to `6b28bf637782d25225a88e316d864a8f551be000`).
+
+The stable-diffusion.cpp backend offers these GGUF export types (checked against
+CPU build `da1c031`):
+
+- Floating point: F32, F16, BF16.
+- Standard/K quants: Q1_0, Q2_0, Q2_K, Q3_K, Q4_0, Q4_1, Q4_K,
+  Q5_0, Q5_1, Q5_K, Q6_K, Q8_0.
+- IQ: IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS.
+- Additional formats: TQ1_0, TQ2_0, MXFP4, NVFP4, F8_E4M3.
+
+These are real GGUF output choices, including the native F8_E4M3 format; the
+separate FP8 safetensors tools remain unchanged and require PyTorch.
+Internal Q8_1/Q8_K, integer/F64 types and F8_E5M2 failed conversion in this
+build, so they are not offered as working exports. City96 mixed K presets remain
+exclusive to City96; IQ names ending in `_S` or `_M` are not mixed K presets.
+Newer/older binaries and downstream model loaders may support different formats.
+Low-bit IQ/ternary formats can severely affect quality; a successful export is
+not an inference-quality guarantee. Small/sensitive or block-incompatible tensors
+can retain floating-point precision according to sd.cpp's own conversion rules.
+
 Under **Formats & precision**, name the current selection and click **Save selection**.
 Favorites remember the backend and every Create / Upload / Keep checkbox, and are saved
 in this browser. Click a favorite to restore it; **×** removes it.

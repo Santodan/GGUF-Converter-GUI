@@ -189,7 +189,11 @@ class Application:
     def metadata(self):
         sibling = BASE.parent / "stable-diffusion.cpp" / ("sd-cli.exe" if os.name == "nt" else "sd-cli")
         cli = self.installed_cli or (str(sibling) if sibling.is_file() else "")
-        return {"groups": self.engine.QUANT_GROUPS, "torch": self.engine.TORCH_AVAILABLE,
+        return {"groups": self.engine.QUANT_GROUPS, "group_titles": self.engine.QUANT_GROUP_TITLES,
+                "backend_formats": {"stable-diffusion.cpp": list(self.engine.SD_GGUF_TYPES),
+                                    "City96": sorted(self.engine.CITY96_GGUF_TYPES)},
+                "torch": self.engine.TORCH_AVAILABLE,
+                "convrot_formats": list(self.engine.CONVROT_TYPES),
                 "sd_cli_path": cli, "home": str(Path.home()), "platform": sys.platform}
 
     def validate(self, config):
@@ -210,15 +214,21 @@ class Application:
         if backend not in ("stable-diffusion.cpp", "City96"):
             raise ValueError("Unknown backend.")
         create = config.get("create", [])
-        gguf = [q for q in create if q not in ("MODEL", "VAE", "CLIP") and not q.startswith("FP8")]
+        gguf = [q for q in create if q in self.engine.GGUF_ORDER]
+        convrot = any(q in self.engine.CONVROT_TYPES for q in create)
+        if convrot:
+            if not self.engine.TORCH_AVAILABLE:
+                raise ValueError("ConvRot needs torch and safetensors; no ROCm/CUDA/Triton is required.")
+            if any(Path(f).suffix.lower() != ".safetensors" for f in files):
+                raise ValueError("ConvRot needs original floating-point safetensors inputs.")
         if backend == "stable-diffusion.cpp" and gguf:
-            if any(q.endswith(("_S", "_M", "_L")) for q in gguf):
-                raise ValueError("Mixed _S/_M/_L presets require City96.")
+            if any(q not in self.engine.SD_GGUF_TYPES for q in gguf):
+                raise ValueError("Selected formats are unavailable in sd.cpp; mixed K presets require City96.")
             if not Path(config.get("sd_cli_path", "")).is_file():
                 raise ValueError("Select or install the sd-cli executable in Tools.")
         if backend == "City96" and gguf:
-            if any(q in ("Q3_K", "Q4_K", "Q5_K") for q in gguf):
-                raise ValueError("City96 needs _S/_M/_L presets instead of plain Q3_K/Q4_K/Q5_K.")
+            if any(q not in self.engine.CITY96_GGUF_TYPES for q in gguf):
+                raise ValueError("Selected formats require stable-diffusion.cpp rather than City96.")
             needed = ["convert.py", "fix_5d_tensors.py", "dequantize_fp8v2.py",
                       "llama-quantize.exe" if os.name == "nt" else "llama-quantize"]
             if any(not (BASE / n).is_file() for n in needed):
@@ -255,7 +265,7 @@ class Application:
             steps = []
             if set(create) & {"MODEL", "VAE", "CLIP"}:
                 steps.append("Extracting")
-            if any(not q.startswith("FP8") and q not in ("MODEL", "VAE", "CLIP") for q in create):
+            if any(q in self.engine.GGUF_ORDER for q in create):
                 steps.append("GGUF Prep")
             steps += [q for group in self.engine.QUANT_GROUPS for q in group if q in active]
             if config.get("do_upload"):

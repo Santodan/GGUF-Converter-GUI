@@ -144,7 +144,7 @@ function renderFiles() {
       l.append(line);grid.append(l);
     }
     card.append(grid);const checks=document.createElement("div");checks.className="checks";
-    for(const [key,label] of [["do_gguf","GGUF"],["do_fp8","FP8"],["do_extra","Extract"]]){
+    for(const [key,label] of [["do_gguf","GGUF"],["do_fp8","FP8 / INT safetensors"],["do_extra","Extract"]]){
       const l=document.createElement("label"),input=document.createElement("input");input.type="checkbox";input.checked=routing[path][key]!==false;
       input.onchange=()=>{routing[path][key]=input.checked;save();};l.append(input,document.createTextNode(" "+label));checks.append(l);
     }
@@ -167,20 +167,23 @@ function renderFiles() {
   });summary();
 }
 function compatible(q) {
-  if (q.startsWith("FP8")) return meta.torch;
-  return $("gguf_backend").value==="City96" ? !["Q3_K","Q4_K","Q5_K"].includes(q) : !/_[SML]$/.test(q);
+  if (q.startsWith("FP8")||(meta.convrot_formats||[]).includes(q)) return meta.torch;
+  if(["MODEL","VAE","CLIP"].includes(q))return true;
+  return (meta.backend_formats?.[$("gguf_backend").value]||[]).includes(q);
 }
 function renderFormats() {
   $("formats-grid").replaceChildren();
-  const titles=["Full precision","Compact","3-bit","4-bit","5-bit","High precision","FP8 · E5M2","FP8 · E4M3FN","Extract components"];
+  const titles=meta.group_titles||[];
   (meta.groups||[]).forEach((group,i)=>{
+    if(!group.some(q=>q.startsWith("FP8")||(meta.convrot_formats||[]).includes(q)||compatible(q)))return;
     const card=document.createElement("article");card.className="card";const h=document.createElement("h2");h.textContent=titles[i]||"Formats";card.append(h);
     const table=document.createElement("table"),head=document.createElement("tr");
     for(const text of ["Format","Create","Upload","Keep"]){const th=document.createElement("th");th.textContent=text;head.append(th);}table.append(head);
     group.forEach(q=>{
       choices[q] ||= {create:false,upload:false,keep:true};
-      if(!q.startsWith("FP8")&&!compatible(q))return;
-      const row=document.createElement("tr"),name=document.createElement("td");name.textContent=q;row.append(name);
+      if(!q.startsWith("FP8")&&!(meta.convrot_formats||[]).includes(q)&&!compatible(q))return;
+      const row=document.createElement("tr"),name=document.createElement("td");
+      name.textContent=q+(q.startsWith("FP8")?" · safetensors":(meta.convrot_formats||[]).includes(q)?" · safetensors":["MODEL","VAE","CLIP"].includes(q)?"":" · GGUF");row.append(name);
       for (const key of ["create","upload","keep"]){
         const td=document.createElement("td"),input=document.createElement("input");input.type="checkbox";input.checked=choices[q][key];input.setAttribute("aria-label",`${key} ${q}`);
         input.disabled=key==="create"&&!compatible(q);
@@ -263,9 +266,11 @@ addFolderPicker($("hf_repo_gguf"),$("hf_dest_gguf"));
 addFolderPicker($("hf_repo_fp8"),$("hf_dest_fp8"));
 $("start").onclick=async()=>{
   try{
-    const c=collect();
+  const c=collect();
+  if(c.create.some(q=>(meta.convrot_formats||[]).includes(q))&&!confirm("ConvRot safetensors export is experimental. Use original BF16/F16/F32 checkpoints and a compatible loader. INT4 can substantially reduce quality. Continue?"))return;
     if(c.do_upload&&!confirm("Upload selected files to your configured Hugging Face repositories?"))return;
-    if(Object.values(choices).some(v=>!v.keep)&&!confirm("Some formats are not marked Keep. Matching output files, including existing ones, may be deleted during cleanup. Continue?"))return;
+     const cleanupFormats=[...new Set([...c.create,...c.upload])].filter(q=>!c.keep.includes(q));
+     if(cleanupFormats.length&&!confirm(`Selected formats not marked Keep: ${cleanupFormats.join(", ")}. Matching output files, including existing ones, may be deleted during cleanup. Continue?`))return;
     await api("/api/start",c);tasks.clear();document.title="Processing · Model Workshop";$("completion-banner").hidden=true;$("task-grid").replaceChildren();page("activity");notice("Processing started.");await poll();
   }catch(e){notice(e.message);}
 };
