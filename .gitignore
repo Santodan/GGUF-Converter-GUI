@@ -12,6 +12,12 @@
 !/gui_run_conversion.py
 !/tool_updates.py
 !/test_tool_updates.py
+!/web_ui.py
+!/test_web_ui.py
+!/web/
+!/start_web.bat
+!/start_web.sh
+!/start.py
 !/requirements.txt
 !/start_gui.bat
 !/upload_to_hf.py

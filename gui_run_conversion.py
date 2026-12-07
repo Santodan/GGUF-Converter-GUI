@@ -1,5 +1,9 @@
-import tkinter as tk
-from tkinter import filedialog, messagebox, scrolledtext, ttk, Menu, Canvas, Toplevel
+try:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, scrolledtext, ttk, Menu, Canvas, Toplevel
+except ImportError:
+    # Browser mode does not require Tk or a desktop display.
+    tk = None
 import os
 import sys
 import subprocess
@@ -20,6 +24,11 @@ import importlib.metadata
 
 global THEMES
 THEMES = {
+    "Midnight": {
+        "bg": "#111827", "fg": "#e5e7eb", "frame_bg": "#1f2937", "label_fg": "#93c5fd",
+        "btn_bg": "#374151", "btn_fg": "#f9fafb", "entry_bg": "#111827", "entry_fg": "#f9fafb",
+        "log_bg": "#0b1120", "log_fg": "#cbd5e1", "action_bg": "#2563eb"
+    },
     "Default Light": {
         "bg": "#f0f0f0", "fg": "#000000", "frame_bg": "#f0f0f0", "label_fg": "blue",
         "btn_bg": "#e1e1e1", "btn_fg": "#000000", "entry_bg": "#ffffff", "entry_fg": "#000000",
@@ -74,7 +83,8 @@ def check_and_restart_in_venv():
         except Exception as e:
             print(f"[ERROR] Restart failed: {e}")
 
-check_and_restart_in_venv()
+if __name__ == "__main__":
+    check_and_restart_in_venv()
 
 def ensure_dependencies():
     """Checks for required packages and installs them if missing."""
@@ -129,7 +139,8 @@ def ensure_dependencies():
             f"{sys.executable} before restarting the GUI."
         )
 
-ensure_dependencies()
+if __name__ == "__main__":
+    ensure_dependencies()
 
 # --- 1. DEPENDENCY MANAGER ---
 class DependencyManager:
@@ -411,7 +422,7 @@ class DualOutput:
     def flush(self):
         self.original_stream.flush()
 
-class ProgressPopup(tk.Toplevel):
+class ProgressPopup(tk.Toplevel if tk else object):
     def __init__(self, app_instance):
         super().__init__(app_instance.root)
         self.app = app_instance 
@@ -501,7 +512,7 @@ class ConverterApp:
         self.root.geometry("1300x850")
         
         # 1. Initialize Theme first
-        self.current_theme = THEMES["Default Light"]
+        self.current_theme = THEMES["Midnight"]
         self.gui_ansi_buffer = ""
 
         # 2. Initialize ALL Logic Variables (Prevents the AttributeError)
@@ -601,6 +612,7 @@ class ConverterApp:
         
         t = self.current_theme
         self.root.configure(bg=t["bg"])
+        self.configure_widget_styles()
         
         def walk_and_paint(parent):
             for child in parent.winfo_children():
@@ -649,10 +661,14 @@ class ConverterApp:
                     # 7. Buttons
                     elif isinstance(child, tk.Button):
                         child.configure(bg=t["btn_bg"], fg=t["btn_fg"])
+                    elif isinstance(child, ttk.Widget):
+                        walk_and_paint(child)
                 except:
                     pass
 
         walk_and_paint(self.root)
+        if hasattr(self, "btn_run"):
+            self.btn_run.configure(bg=t["action_bg"], fg="white")
         
         # FIX FOR POPUP: Re-paint the progress window containers
         if self.progress_window and self.progress_window.winfo_exists():
@@ -693,8 +709,37 @@ class ConverterApp:
         
         tk.Button(main_f, text="DONE", bg="#ddffdd", command=top.destroy).pack(pady=20)
 
+    def configure_widget_styles(self):
+        c = self.current_theme
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure("TNotebook", background=c["bg"], borderwidth=0)
+        style.configure("TNotebook.Tab", background=c["btn_bg"], foreground=c["fg"],
+                        padding=(20, 12), font=("Segoe UI", 10))
+        style.map("TNotebook.Tab", background=[("selected", c["frame_bg"])],
+                  foreground=[("selected", c["label_fg"])])
+        style.configure("TCombobox", fieldbackground=c["entry_bg"], background=c["btn_bg"],
+                        foreground=c["entry_fg"], padding=6)
+        style.map("TCombobox", fieldbackground=[("readonly", c["entry_bg"])],
+                  foreground=[("readonly", c["entry_fg"])])
+
     def _setup_ui(self):
         c = self.current_theme
+        self.root.minsize(1000, 700)
+        self.root.option_add("*Font", ("Segoe UI", 10))
+        self.root.option_add("*Button.relief", "flat")
+        self.root.option_add("*Button.padX", 12)
+        self.root.option_add("*Button.padY", 7)
+        self.root.option_add("*Entry.relief", "flat")
+        self.configure_widget_styles()
+        header = tk.Frame(self.root, bg=c["bg"], padx=20, pady=14)
+        header.pack(fill="x")
+        tk.Label(header, text="Model Workshop", font=("Segoe UI", 22, "bold"),
+                 bg=c["bg"], fg=c["fg"]).pack(anchor="w")
+        tk.Label(header, text="Convert models · extract components · publish to Hugging Face",
+                 bg=c["bg"], fg=c["label_fg"]).pack(anchor="w", pady=(3, 0))
+        action_bar = tk.Frame(self.root, bg=c["frame_bg"], padx=14, pady=10)
+        action_bar.pack(side="bottom", fill="x")
         
         main_pane = tk.PanedWindow(self.root, orient=tk.VERTICAL, sashwidth=5, bg=c["bg"], bd=0)
         main_pane.pack(fill="both", expand=True)
@@ -708,6 +753,8 @@ class ConverterApp:
             canvas.update_idletasks()
             bbox = canvas.bbox("all")
             canvas_height = canvas.winfo_height()
+            if not bbox:
+                return
             if bbox[3] < canvas_height:
                 canvas.configure(scrollregion=(0, 0, bbox[2], canvas_height))
             else:
@@ -724,6 +771,9 @@ class ConverterApp:
             else: canvas.yview_scroll(int(-1*event.delta), "units")
         
         canvas.bind_all("<MouseWheel>", on_mousewheel)
+        if platform.system() == "Linux":
+            canvas.bind_all("<Button-4>", lambda event: canvas.yview_scroll(-1, "units"))
+            canvas.bind_all("<Button-5>", lambda event: canvas.yview_scroll(1, "units"))
         canvas.create_window((0, 0), window=self.content_frame, anchor="nw", tags="inner")
         canvas.configure(yscrollcommand=scrollbar.set)
         canvas.pack(side="left", fill="both", expand=True)
@@ -744,31 +794,43 @@ class ConverterApp:
         self.terminal_buffer = [""] * 100 
         self.term_cursor_line = 0 
 
-        btn_clear = tk.Button(log_container, text="CLEAR\nLOGS", bg=c["btn_bg"], fg=c["btn_fg"], command=self.clear_logs)
+        btn_clear = tk.Button(log_container, text="Clear log", bg=c["btn_bg"], fg=c["btn_fg"], command=self.clear_logs)
         btn_clear.pack(side="right", fill="y", padx=2)
 
+        notebook = ttk.Notebook(self.content_frame)
+        notebook.pack(fill="both", expand=True, padx=14, pady=10)
+        pages = {}
+        for key, title in [("models", "1  Models & output"), ("formats", "2  Formats"),
+                           ("publish", "3  Publish & cleanup"), ("tools", "Tools & environment")]:
+            page = tk.Frame(notebook, bg=c["bg"], padx=12, pady=12)
+            notebook.add(page, text=title)
+            pages[key] = page
+        notebook.bind("<<NotebookTabChanged>>", lambda event: canvas.yview_moveto(0))
+
         # 1. Environment
-        f_env = tk.LabelFrame(self.content_frame, text="1. Environment", padx=5, pady=5, bg=c["frame_bg"], fg=c["label_fg"])
+        f_env = tk.LabelFrame(pages["tools"], text="Python environment", padx=12, pady=12, bg=c["frame_bg"], fg=c["label_fg"])
         f_env.pack(fill="x", padx=5, pady=5)
         tk.Entry(f_env, textvariable=self.python_path_var, bg=c["entry_bg"], fg=c["entry_fg"], insertbackground=c["entry_fg"]).pack(side="left", fill="x", expand=True, padx=(0,5))
         tk.Button(f_env, text="Browse...", bg=c["btn_bg"], fg=c["btn_fg"], command=self.browse_python).pack(side="left", padx=2)
         tk.Button(f_env, text="Restart", bg=c["btn_bg"], fg=c["btn_fg"], command=self.restart).pack(side="left", padx=2)
 
-        f_backend = tk.LabelFrame(self.content_frame, text="GGUF conversion backend", padx=5, pady=5,
+        f_backend = tk.LabelFrame(pages["tools"], text="GGUF conversion backend", padx=12, pady=12,
                                   bg=c["frame_bg"], fg=c["label_fg"])
         f_backend.pack(fill="x", padx=5, pady=5)
         ttk.Combobox(f_backend, textvariable=self.gguf_backend, state="readonly",
                      values=["stable-diffusion.cpp", "City96"]).pack(anchor="w")
         tk.Entry(f_backend, textvariable=self.sd_cli_path, bg=c["entry_bg"],
-                 fg=c["entry_fg"]).pack(side="left", fill="x", expand=True)
-        tk.Button(f_backend, text="Browse sd-cli...", command=self.browse_sd_cli).pack(side="left")
-        tk.Button(f_backend, text="Download / install sd.cpp", command=lambda: self.check_tool_updates(True)).pack(side="left", padx=2)
-        tk.Button(f_backend, text="Check for updates", command=self.check_tool_updates).pack(side="left", padx=2)
+                 fg=c["entry_fg"]).pack(fill="x", pady=10)
+        backend_actions = tk.Frame(f_backend, bg=c["frame_bg"])
+        backend_actions.pack(fill="x")
+        tk.Button(backend_actions, text="Browse executable", command=self.browse_sd_cli).pack(side="left")
+        tk.Button(backend_actions, text="Install sd.cpp", command=lambda: self.check_tool_updates(True)).pack(side="left", padx=6)
+        tk.Button(backend_actions, text="Check for updates", command=self.check_tool_updates).pack(side="left")
         tk.Label(f_backend, text="sd.cpp: Q3_K/Q4_K/Q5_K; City96: _S/_M/_L presets",
-                 bg=c["frame_bg"], fg=c["fg"]).pack(side="left", padx=5)
+                  bg=c["frame_bg"], fg=c["fg"]).pack(anchor="w", pady=(10, 0))
 
         # 2. Output
-        f_mode = tk.LabelFrame(self.content_frame, text="2. Local Output Configuration", padx=5, pady=5, bg=c["frame_bg"], fg=c["label_fg"])
+        f_mode = tk.LabelFrame(pages["models"], text="Output location", padx=12, pady=12, bg=c["frame_bg"], fg=c["label_fg"])
         f_mode.pack(fill="x", padx=5, pady=5)
         tk.Label(f_mode, text="Output Strategy:", bg=c["frame_bg"], fg=c["fg"]).pack(anchor="w")
         modes_frame = tk.Frame(f_mode, bg=c["frame_bg"])
@@ -776,14 +838,14 @@ class ConverterApp:
         for txt, val in [("Folder per Model", "folder"), ("All in One Folder (Flat)", "flat"), ("Custom Output Path", "custom")]:
             tk.Radiobutton(modes_frame, text=txt, variable=self.out_mode_var, value=val, bg=c["frame_bg"], fg=c["fg"], selectcolor=c["entry_bg"], command=self.refresh_file_list_ui).pack(side="left")
 
-        self.global_out_frame = tk.Frame(self.content_frame, bg=c["bg"])
+        self.global_out_frame = tk.Frame(pages["models"], bg=c["bg"])
         tk.Label(self.global_out_frame, text="Base Output Dir:", bg=c["bg"], fg=c["fg"]).pack(side="left")
         tk.Entry(self.global_out_frame, textvariable=self.out_dir_var, bg=c["entry_bg"], fg=c["entry_fg"], insertbackground=c["entry_fg"]).pack(side="left", fill="x", expand=True, padx=5)
         tk.Button(self.global_out_frame, text="Browse", bg=c["btn_bg"], fg=c["btn_fg"], command=self.browse_out).pack(side="left")
         self.global_out_frame.pack(fill="x", padx=10, pady=5) 
 
         # 3. Files
-        self.f_files_container = tk.LabelFrame(self.content_frame, text="3. Input Files & Routing Table", padx=5, pady=5, bg=c["frame_bg"], fg=c["label_fg"])
+        self.f_files_container = tk.LabelFrame(pages["models"], text="Source models", padx=12, pady=12, bg=c["frame_bg"], fg=c["label_fg"])
         self.f_files_container.pack(fill="x", padx=5, pady=5)
         btn_box = tk.Frame(self.f_files_container, bg=c["frame_bg"])
         btn_box.pack(fill="x", pady=2)
@@ -798,35 +860,40 @@ class ConverterApp:
         self.local_custom_frame = tk.Frame(self.f_files_container, bg=c["frame_bg"])
 
         # 4. Quants
-        f_quant = tk.LabelFrame(self.content_frame, text="4. Quantization", padx=5, pady=5, bg=c["frame_bg"], fg=c["label_fg"])
+        tk.Label(pages["formats"], text="Choose what to create, upload and keep",
+                 font=("Segoe UI", 14, "bold"), bg=c["bg"], fg=c["fg"]).pack(anchor="w", pady=(0, 6))
+        tk.Label(pages["formats"], text="Create also selects Upload and Keep. Upload runs only when enabled in Publish.",
+                 bg=c["bg"], fg=c["label_fg"]).pack(anchor="w", pady=(0, 12))
+        f_quant = tk.Frame(pages["formats"], bg=c["bg"])
         f_quant.pack(fill="x", padx=5, pady=5)
         if not TORCH_AVAILABLE: tk.Label(f_quant, text="⚠️ Torch missing. FP8 disabled.", bg=c["frame_bg"], fg="red").grid(row=0, column=0, columnspan=10)
         for col_idx, group in enumerate(QUANT_GROUPS):
-            base_col = col_idx * 5  
-            tk.Label(f_quant, text="Type", font="Arial 8 bold", bg=c["frame_bg"], fg=c["fg"]).grid(row=1, column=base_col, sticky="w")
-            tk.Label(f_quant, text="G", font="Arial 8 bold", bg=c["frame_bg"], fg=c["fg"], width=2).grid(row=1, column=base_col+1)
-            tk.Label(f_quant, text="U", font="Arial 8 bold", bg=c["frame_bg"], fg=c["fg"], width=2).grid(row=1, column=base_col+2)
-            tk.Label(f_quant, text="K", font="Arial 8 bold", bg=c["frame_bg"], fg=c["fg"], width=2).grid(row=1, column=base_col+3)
-            tk.Label(f_quant, text="|", bg=c["frame_bg"], fg=c["btn_bg"]).grid(row=1, column=base_col+4, rowspan=10, sticky="ns")
+            card = tk.Frame(f_quant, bg=c["frame_bg"], padx=12, pady=10)
+            card.grid(row=col_idx // 3, column=col_idx % 3, sticky="nsew", padx=5, pady=5)
+            f_quant.columnconfigure(col_idx % 3, weight=1)
+            base_col = 0
+            tk.Label(card, text="Format", font=("Segoe UI", 9, "bold"), bg=c["frame_bg"], fg=c["fg"]).grid(row=1, column=0, sticky="w")
+            for column, title in enumerate(("Create", "Upload", "Keep"), 1):
+                tk.Label(card, text=title, font=("Segoe UI", 9, "bold"),
+                         bg=c["frame_bg"], fg=c["fg"]).grid(row=1, column=column, padx=4)
             for i, q in enumerate(group):
                 row = i + 2
-                tk.Label(f_quant, text=q, bg=c["frame_bg"], fg=c["fg"]).grid(row=row, column=base_col, sticky="w")
+                tk.Label(card, text=q, bg=c["frame_bg"], fg=c["fg"]).grid(row=row, column=base_col, sticky="w", pady=4)
                 vg, vu, vk = tk.BooleanVar(), tk.BooleanVar(), tk.BooleanVar()
                 self.quant_vars_gen[q], self.quant_vars_up[q], self.quant_vars_keep[q] = vg, vu, vk
                 state = "normal"
                 if "FP8" in q and not TORCH_AVAILABLE: state = "disabled"
                 def sync(g=vg, u=vu, k=vk): 
                     if g.get(): u.set(True); k.set(True)
-                tk.Checkbutton(f_quant, variable=vg, command=sync, state=state, bg=c["frame_bg"], selectcolor=c["entry_bg"]).grid(row=row, column=base_col+1)
-                tk.Checkbutton(f_quant, variable=vu, state=state, bg=c["frame_bg"], selectcolor=c["entry_bg"]).grid(row=row, column=base_col+2)
-                tk.Checkbutton(f_quant, variable=vk, state=state, bg=c["frame_bg"], selectcolor=c["entry_bg"]).grid(row=row, column=base_col+3)
+                tk.Checkbutton(card, variable=vg, command=sync, state=state, bg=c["frame_bg"], selectcolor=c["entry_bg"]).grid(row=row, column=base_col+1)
+                tk.Checkbutton(card, variable=vu, state=state, bg=c["frame_bg"], selectcolor=c["entry_bg"]).grid(row=row, column=base_col+2)
+                tk.Checkbutton(card, variable=vk, state=state, bg=c["frame_bg"], selectcolor=c["entry_bg"]).grid(row=row, column=base_col+3)
 
         # --- 5. Global Settings & Upload ---
-        f_sets = tk.LabelFrame(self.content_frame, text="5. Global Settings & Upload", padx=10, pady=10, bg=c["frame_bg"], fg=c["label_fg"])
+        f_sets = tk.LabelFrame(pages["publish"], text="Hugging Face publishing", padx=14, pady=14, bg=c["frame_bg"], fg=c["label_fg"])
         f_sets.pack(fill="x", padx=5, pady=5)
         f_sets.columnconfigure(2, weight=1) # Allow Token entry to stretch
 
-        self.do_upload = tk.BooleanVar()
         tk.Checkbutton(f_sets, text="Enable Upload", variable=self.do_upload, 
                        bg=c["frame_bg"], fg=c["fg"], selectcolor=c["entry_bg"]).grid(row=0, column=0, sticky="w")
         
@@ -887,13 +954,13 @@ class ConverterApp:
         tk.Checkbutton(f_c, text="Keep Source", variable=self.keep_convert_var, bg=c["frame_bg"], fg=c["fg"], selectcolor=c["entry_bg"]).pack(side="left")
 
         # 6. Actions
-        f_act = tk.Frame(self.content_frame, bg=c["bg"])
+        f_act = tk.Frame(action_bar, bg=c["bg"])
         f_act.pack(fill="x", padx=5, pady=(10, 0))
-        tk.Button(f_act, text="THEME", width=10, bg=c["btn_bg"], fg=c["btn_fg"], command=self.open_theme_menu).pack(side="left", padx=5)
+        tk.Button(f_act, text="Appearance", width=10, bg=c["btn_bg"], fg=c["btn_fg"], command=self.open_theme_menu).pack(side="left", padx=5)
         tk.Checkbutton(f_act, text="Shutdown", variable=self.shutdown_var, bg=c["bg"], fg=c["fg"], selectcolor=c["entry_bg"]).pack(side="left")
-        tk.Button(f_act, text="SHOW STATUS", bg=c["btn_bg"], fg=c["btn_fg"], command=self.show_progress_popup).pack(side="left", padx=20)
-        tk.Button(f_act, text="CANCEL", bg="#662222" if c["bg"] != "#f0f0f0" else "#ffcccc", fg=c["btn_fg"], command=self.cancel_processing).pack(side="right")
-        self.btn_run = tk.Button(f_act, text="START PROCESSING", bg=c["action_bg"], 
+        tk.Button(f_act, text="View progress", bg=c["btn_bg"], fg=c["btn_fg"], command=self.show_progress_popup).pack(side="left", padx=20)
+        tk.Button(f_act, text="Stop", bg="#662222" if c["bg"] != "#f0f0f0" else "#ffcccc", fg=c["btn_fg"], command=self.cancel_processing).pack(side="right")
+        self.btn_run = tk.Button(f_act, text="Start processing", bg=c["action_bg"],
                                  fg="white" if c["bg"] != "#f0f0f0" else "black", height=2, command=self.start_thread)
         self.btn_run.pack(side="right", fill="x", expand=True, padx=5)
         
@@ -1289,9 +1356,9 @@ class ConverterApp:
                 generated_files = []
 
                 # --- Extraction Logic ---
-                do_ext_m = self.quant_vars_gen.get("MODEL", tk.BooleanVar()).get()
-                do_ext_v = self.quant_vars_gen.get("VAE", tk.BooleanVar()).get()
-                do_ext_c = self.quant_vars_gen.get("CLIP", tk.BooleanVar()).get()
+                do_ext_m = self.quant_vars_gen["MODEL"].get()
+                do_ext_v = self.quant_vars_gen["VAE"].get()
+                do_ext_c = self.quant_vars_gen["CLIP"].get()
 
                 if do_extra_file and f.lower().endswith(".safetensors"):
                     if (do_ext_m or do_ext_c or do_ext_v) and f.lower().endswith(".safetensors"):
@@ -1426,15 +1493,21 @@ class ConverterApp:
             if self.shutdown_var.get() and not self.stop_requested:
                 if platform.system() == "Windows": subprocess.run(["shutdown", "/s", "/t", "60"])
                 else: subprocess.run(["sudo", "shutdown", "-h", "+1"])
-            if not self.stop_requested: messagebox.showinfo("Done", "Finished")
+            if not self.stop_requested: self.notify_result("Done", "Finished")
         except Exception as e:
             logging.exception("Error")
-            messagebox.showerror("Error", str(e))
+            self.notify_result("Error", str(e))
         finally:
             # Restore streams when thread finishes
             sys.stdout, sys.stderr = old_stdout, old_stderr
             self.is_running = False
             self.btn_run.config(state="normal")
+
+    def notify_result(self, title, message):
+        if title == "Error":
+            messagebox.showerror(title, message)
+        else:
+            messagebox.showinfo(title, message)
 
     def _check_file_match_quant(self, fname, q):
         if q == "MODEL": return fname.endswith("_model.safetensors")
@@ -1558,6 +1631,8 @@ class ConverterApp:
         keep_list = [q for q, v in self.quant_vars_keep.items() if v.get()]
         for p in files:
             if not os.path.exists(p): continue
+            if os.path.normcase(os.path.realpath(p)) == os.path.normcase(os.path.realpath(src)):
+                continue
             fname = os.path.basename(p)
             should_keep = False
             for q in keep_list:
@@ -1862,6 +1937,8 @@ class ConverterApp:
             print(f"Load settings error: {e}")
 
 if __name__ == "__main__":
+    if tk is None:
+        raise SystemExit("Tkinter is unavailable. Use: python web_ui.py")
     root = tk.Tk()
     app = ConverterApp(root)
     root.mainloop()

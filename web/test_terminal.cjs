@@ -1,0 +1,16 @@
+const assert=require("node:assert/strict");
+const ConsoleBuffer=require("./terminal.js");
+const output=new ConsoleBuffer();
+output.write("Loading 10%\rLoading 50%\rLoading 100%\nDone\n");
+assert.equal(output.text(),"Loading 100%\nDone\n");
+output.clear();output.write("long text\rshort\x1b[");output.write("K\n");
+assert.equal(output.text(),"short\n");
+output.clear();output.write("first\nsecond\x1b[1A\rFIRST\n");
+assert.equal(output.text(),"FIRST\nsecond");
+output.clear();output.write("\x1b[32mgreen\x1b[0m\rOK\x1b[2K\rDone");
+assert.equal(output.text(),"Done");
+output.clear();output.write("abc\bZ");
+assert.equal(output.text(),"abZ");
+output.clear();for(let i=0;i<3000;i++)output.write("line\n");
+assert.equal(output.lines.length,2000);
+console.log("Console output streaming tests passed.");

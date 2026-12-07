@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Model Workshop</title><link rel="stylesheet" href="/style.css">
+  <script src="/terminal.js" defer></script><script src="/app.js" defer></script>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand"><span class="brand-icon">M</span><div>Model Workshop<small>GGUF CONVERTER</small></div></div>
+  <nav aria-label="Workspace">
+    <button class="nav active" data-page="models">01 <span>Models & output</span></button>
+    <button class="nav" data-page="formats">02 <span>Formats & precision</span></button>
+    <button class="nav" data-page="publish">03 <span>Publish & cleanup</span></button>
+    <button class="nav" data-page="tools">04 <span>Tools & updates</span></button>
+    <button class="nav" data-page="activity">05 <span>Activity</span></button>
+  </nav>
+  <div class="sidebar-bottom"><span class="dot"></span> Local processing<br><small>Windows · Linux · RunPod</small><button id="theme" class="quiet">Switch appearance</button></div>
+</aside>
+<main>
+  <header><div><div class="eyebrow">YOUR MODEL WORKSPACE</div><h1 id="page-title">Models & output</h1></div><span class="badge" id="status">Connecting</span></header>
+  <div id="notice" role="status" hidden></div>
+  <fieldset id="configuration">
+  <section class="page" id="models">
+    <p class="lead">Bring your models. Choose where the results go.</p>
+    <article class="card">
+      <div class="card-heading"><div><h2>Source models</h2><p>Paths are on the machine running Model Workshop—not your browser’s computer.</p></div><button id="browse-models">Browse files</button></div>
+      <div class="input-row"><input id="source-path" placeholder="E:\Models\model.safetensors or /workspace/models/model.safetensors" aria-label="Source path"><button id="add-path" class="primary">Add model</button></div>
+      <div id="file-list" class="file-list"></div>
+      <div id="empty-models" class="empty"><div class="empty-icon">◇</div><h3>Your next conversion starts here</h3><p>Add a safetensors, checkpoint or GGUF file.<br>Weights stay on your machine. Nothing is sent to this browser.</p></div>
+    </article>
+    <article class="card"><h2>Output destination</h2><p>Final files use the original model name plus the selected precision, such as model-Q6_K.gguf.</p>
+      <div class="field-grid">
+        <label>Folder layout<select id="out_mode_var"><option value="flat">All files in one folder</option><option value="folder">A folder for each model</option><option value="custom">Custom paths per model</option></select></label>
+        <label>Base output folder <span class="muted">(empty = beside source)</span><div class="input-row"><input id="out_dir_var" placeholder="/workspace/output"><button id="browse-output" type="button">Browse</button></div></label>
+      </div>
+      <details id="output-routing"><summary>Per-model output & tasks</summary><p>Custom output paths apply when custom layout is selected. Per-model task switches always apply.</p><div id="routing"></div></details>
+    </article>
+  </section>
+  <section class="page" id="formats" hidden>
+    <p class="lead">Choose a balance of size, precision and compatibility.</p>
+    <article class="card"><div class="card-heading"><div><h2>Conversion backend</h2><p>sd.cpp supports MOSS and a broad range of image/video models.</p></div><select id="gguf_backend" aria-label="Backend"><option>stable-diffusion.cpp</option><option>City96</option></select></div>
+      <div class="presets"><span>Quick selection</span><button data-preset="Q6_K">Q6_K · balanced</button><button data-preset="Q8_0">Q8_0 · high precision</button><button data-preset="clear">Clear all</button></div>
+      <div class="input-row"><input id="preset-name" placeholder="Name this selection, e.g. My upload formats" aria-label="Favorite selection name"><button id="save-preset">Save selection</button></div>
+      <div id="saved-presets" class="presets"></div>
+      <small>Saved selections include the backend and all Create / Upload / Keep choices. Stored in this browser.</small>
+    </article>
+    <div id="formats-grid" class="formats-grid"></div>
+    <p class="hint">Create selects Upload and Keep too. Upload only runs when publishing is enabled. Keep prevents cleanup of that format. Greyed formats need another backend or optional dependencies.</p>
+  </section>
+  <section class="page" id="publish" hidden>
+    <p class="lead">Publish on your terms. Keep control of your local files.</p>
+    <article class="card">
+      <div class="card-heading"><div><h2>Hugging Face</h2><p>Upload only the formats marked Upload. Repositories must already exist.</p></div><label class="switch"><input type="checkbox" id="do_upload">Enable publishing</label></div>
+      <div class="field-grid">
+        <label>Access token<input id="hf_token" type="password" autocomplete="off" placeholder="hf_… or set HF_TOKEN on server"><small>Memory only. Never saved in browser preferences.</small><button id="load-repos" type="button">Load my repositories</button><small id="repo-status" role="status"></small></label>
+        <label>Routing<select id="upload_mode_var"><option value="global">Shared repositories below</option><option value="custom">Custom repositories per model</option></select></label>
+        <label>GGUF repository<input id="hf_repo_gguf" placeholder="username/model-GGUF"></label>
+        <label>GGUF remote folder<input id="hf_dest_gguf" placeholder="Optional subfolder"></label>
+        <label>Safetensors / FP8 repository<input id="hf_repo_fp8" placeholder="username/model"></label>
+        <label>Safetensors / FP8 remote folder<input id="hf_dest_fp8" placeholder="Optional subfolder"></label>
+      </div>
+      <div id="publish-routing" hidden><h3>Repositories per model</h3><p>Empty fields inherit the shared values above. Choose a repository or type its full name.</p><div id="repo-routing"></div></div>
+    </article>
+    <datalist id="hf-repositories"></datalist>
+    <article class="card"><h2>Cleanup & intermediates</h2><p>Keep is selected by default. Unchecking it authorizes deleting matching output files during cleanup, including pre-existing matching outputs. Original input files are never cleanup targets.</p>
+      <div class="field-grid"><label>When to clean up<select id="cleanup_mode"><option value="per_model">After each model</option><option value="all_end">After the whole queue</option></select></label>
+      <div class="checks"><label><input id="keep_dequant_var" type="checkbox" checked> Keep City96 dequantized intermediate</label><label><input id="keep_convert_var" type="checkbox" checked> Keep City96 conversion intermediate</label></div></div>
+    </article>
+  </section>
+  <section class="page" id="tools" hidden>
+    <p class="lead">A small interface. Your choice of conversion engine.</p>
+    <article class="card"><h2>stable-diffusion.cpp</h2><p>CPU conversion needs no CUDA, ROCm or Vulkan build. The managed installer includes the executable and its supporting libraries.</p>
+      <label>sd-cli executable<div class="input-row"><input id="sd_cli_path" placeholder="Select an existing executable, or install below"><button id="browse-cli">Browse</button></div></label>
+    </article>
+    <article class="card"><h2>Updates for your selected workflow</h2><p>Checks the active backend, extraction when selected, and the uploader when publishing is enabled. Local helper files are backed up before replacement.</p>
+      <div class="input-row"><button id="check-updates" class="primary">Check for updates</button><button id="install-updates" disabled>Install checked updates</button></div><pre id="tool-results">No checks yet.</pre>
+      <p class="hint">Automatic sd.cpp downloads support Windows/Linux x64. Other architectures require a manual build. City96 quantizer builds still use the desktop setup.</p>
+    </article>
+    <article class="card"><h2>RunPod & remote use</h2><p>Run the server with <code>python web_ui.py --host 0.0.0.0 --no-browser</code>, expose HTTP port 7860, then open its HTTPS proxy URL with the private <code>#token=…</code> fragment printed in the terminal. Use pod paths such as <code>/workspace/models</code>.</p><p>No desktop, Tk, Node.js or frontend packages needed. Keep the token private: it grants access to files and tools on this server.</p></article>
+  </section>
+  </fieldset>
+  <section class="page" id="activity" hidden>
+    <p class="lead">Live progress, without getting in your way.</p>
+    <div id="completion-banner" class="card" role="status" hidden></div>
+    <article class="card"><div class="card-heading"><h2>Task progress</h2><button id="clear-log">Clear display</button></div><p>Grey: waiting / skipped · Blue: running · Green: complete / uploaded · Red: error · Amber: cancelled</p><div id="task-grid" class="task-grid"><p class="muted">Tasks appear when processing starts.</p></div></article>
+    <article class="card log-card"><h2>Process output</h2><pre id="logs" aria-label="Process output"></pre></article>
+  </section>
+  <footer><div><strong id="summary">0 models selected</strong><small id="selection-summary">Choose formats to get started</small></div><div class="footer-actions"><button id="view-activity">View activity</button><button id="stop" class="danger" disabled>Stop</button><button id="start" class="primary">Start processing →</button></div></footer>
+</main>
+<dialog id="completion-dialog" aria-labelledby="completion-title"><h2 id="completion-title"></h2><p id="completion-detail"></p><button id="completion-close" class="primary">Review results</button></dialog>
+<dialog id="browser"><div class="card-heading"><h2 id="browser-title">Browse server files</h2><button id="close-browser" aria-label="Close">✕</button></div><div class="input-row"><label>Drive / root<select id="browser-roots"></select></label><button id="favorite-folder">☆ Favorite this folder</button></div><div id="browser-favorites" class="presets"></div><div class="input-row"><button id="parent-dir">↑</button><input id="browser-path" aria-label="Server directory"><button id="go-dir">Go</button></div><div id="browser-entries"></div><button id="choose-folder" class="primary">Use this folder</button></dialog>
+</body>
+</html>

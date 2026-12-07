@@ -64,7 +64,7 @@ echo Launching GUI with:
 echo.
 
 :: 2. RUN THE GUI
-"%RUN_PYTHON%" gui_run_conversion.py
+"%RUN_PYTHON%" "%~dp0web_ui.py"
 
 if %ERRORLEVEL% neq 0 (
     echo.

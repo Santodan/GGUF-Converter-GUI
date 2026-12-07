@@ -1,0 +1,199 @@
+import importlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from http.server import ThreadingHTTPServer
+
+import web_ui
+
+
+class BrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.engine = importlib.import_module("gui_run_conversion")
+
+    def test_import_without_tk_or_display(self):
+        code = """
+import builtins
+real_import = builtins.__import__
+def guarded(name, *a, **k):
+    if name == 'tkinter' or name.startswith('tkinter.'):
+        raise ImportError('Simulated headless installation')
+    return real_import(name, *a, **k)
+builtins.__import__ = guarded
+import gui_run_conversion
+assert gui_run_conversion.tk is None
+import web_ui
+"""
+        result = subprocess.run([sys.executable, "-c", code], cwd=web_ui.BASE,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_event_buffer_bounded_and_resumable(self):
+        events = web_ui.EventBuffer()
+        for i in range(1600):
+            events.put(("RAW", str(i)))
+        self.assertEqual(len(events.since(0)), 1500)
+        self.assertEqual(events.since(1599), [(1600, ("RAW", "1599"))])
+
+    def test_huggingface_owned_repositories_read_only(self):
+        responses = [io.BytesIO(b'{"name":"test-user"}'),
+                     io.BytesIO(b'[{"id":"test-user/b"},{"id":"test-user/a"}]')]
+        with patch.object(web_ui.urllib.request, "urlopen", side_effect=responses) as fetch:
+            data = web_ui.huggingface_repositories("hf_example")
+        self.assertEqual(data["repos"], ["test-user/a", "test-user/b"])
+        self.assertEqual(fetch.call_args_list[0].args[0].get_method(), "GET")
+        self.assertIn("author=test-user", fetch.call_args_list[1].args[0].full_url)
+        self.assertEqual(fetch.call_args_list[0].args[0].get_header("Authorization"), "Bearer hf_example")
+
+    def test_progress_snapshot_survives_log_eviction_and_counts_errors(self):
+        events = web_ui.EventBuffer()
+        events.put(("INIT_GRID", ["model.safetensors"], ["Q6_K", "Q8_0", "Upload"]))
+        events.put(("UPDATE_GRID", "model.safetensors", "Q6_K", "DONE"))
+        events.put(("UPDATE_GRID", "model.safetensors", "Q8_0", "ERROR"))
+        for _ in range(1600):
+            events.put(("RAW", "progress\r"))
+        events.put(("FINISHED", "Finished"))
+        state = events.state(0)
+        self.assertEqual(state["result"]["errors"], 1)
+        self.assertEqual(state["progress"]["cells"]["model.safetensors"],
+                         {"Q6_K": "DONE", "Q8_0": "ERROR", "Upload": "SKIP"})
+        events.put(("INIT_GRID", ["next"], ["Q6_K"]))
+        self.assertIsNone(events.state(0)["result"])
+        self.assertEqual(events.state(0)["progress"]["cells"], {})
+
+    def test_stopped_grid_does_not_leave_running_or_waiting_tasks(self):
+        events = web_ui.EventBuffer()
+        events.put(("INIT_GRID", ["model"], ["Q6_K", "Q8_0"]))
+        events.put(("UPDATE_GRID", "model", "Q6_K", "RUNNING"))
+        events.put(("FINISHED", "Stopped"))
+        self.assertEqual(events.state(0)["progress"]["cells"]["model"],
+                         {"Q6_K": "CANCEL", "Q8_0": "CANCEL"})
+        self.assertEqual(events.state(0)["result"]["errors"], 0)
+
+    def test_filesystem_roots_exist(self):
+        self.assertTrue(web_ui.filesystem_roots())
+
+    def test_huggingface_folder_pagination(self):
+        first = io.BytesIO(b'[{"type":"directory","path":"quants"},{"type":"file","path":"README.md"}]')
+        first.headers = {"Link": '<https://huggingface.co/api/models/user/model/tree/main?cursor=next>; rel="next"'}
+        second = io.BytesIO(b'[{"type":"directory","path":"quants/q6"}]')
+        second.headers = {}
+        with patch.object(web_ui.urllib.request, "urlopen", side_effect=[first, second]):
+            self.assertEqual(web_ui.huggingface_folders("hf_test", "user/model"),
+                             {"folders": ["quants", "quants/q6"]})
+
+    def test_huggingface_folder_rejects_external_pagination(self):
+        response = io.BytesIO(b'[]')
+        response.headers = {"Link": '<https://example.com/steal>; rel="next"'}
+        with patch.object(web_ui.urllib.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(ValueError, "pagination"):
+                web_ui.huggingface_folders("hf_test", "user/model")
+
+    def test_shared_conversion_exact_path_and_keep(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "model.safetensors"
+            src.write_bytes(b"fixture")
+            cli = Path(directory) / "sd-cli"
+            cli.touch()
+            app = web_ui.Application(self.engine)
+            config = {"files": [str(src)], "create": ["Q6_K"], "keep": ["Q6_K"],
+                      "sd_cli_path": str(cli), "out_dir_var": directory}
+            app.validate(config)
+            job = web_ui.BrowserJob(self.engine, config, app.events)
+            seen = []
+            def command(cmd):
+                seen.append(cmd)
+                Path(cmd[cmd.index("-o") + 1]).write_bytes(b"GGUFfixture")
+                return True
+            job.run_cmd = command
+            job.run_main_logic(["Q6_K"], [])
+            dst = Path(directory) / "model-Q6_K.gguf"
+            self.assertTrue(dst.is_file())
+            self.assertEqual(seen[0][seen[0].index("-o") + 1], str(dst))
+            self.assertFalse(job.is_running)
+            self.assertTrue(src.is_file())
+            self.assertTrue(any(event[1][0] == "UPDATE_GRID" for event in app.events.since(0)))
+
+    def test_cleanup_never_removes_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "model-Q6_K.gguf"
+            src.write_bytes(b"original")
+            job = web_ui.BrowserJob(self.engine, {"files": [str(src)]}, web_ui.EventBuffer())
+            job.handle_upload_cleanup({"name": "model", "files": [str(src)],
+                "model_display": src.name, "src_path": str(src)}, [], [], "global",
+                "flat", False, False)
+            self.assertEqual(src.read_bytes(), b"original")
+
+    def test_validation_backend_presets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "model.safetensors"
+            src.touch()
+            config = {"files": [str(src)], "create": ["Q4_K_M"]}
+            with self.assertRaisesRegex(ValueError, "City96"):
+                web_ui.Application(self.engine).validate(config)
+
+    def test_selected_tool_updates_only(self):
+        import tool_updates
+        class ImmediateThread:
+            def __init__(self, target, **kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+        app = web_ui.Application(self.engine)
+        with patch.object(web_ui.threading, "Thread", ImmediateThread), \
+             patch.object(tool_updates, "latest_release", return_value=({"tag_name": "test"}, {})) as release, \
+             patch.object(tool_updates, "installed_release", return_value="test"), \
+             patch.object(tool_updates, "script_changes", return_value=({}, [])) as scripts:
+            app.tools({"gguf_backend": "stable-diffusion.cpp", "create": ["Q6_K"]})
+            release.assert_called_once()
+            scripts.assert_not_called()
+            release.reset_mock()
+            app.tools({"gguf_backend": "City96", "create": ["VAE"], "do_upload": True})
+            release.assert_not_called()
+            selected = set(scripts.call_args.args[1])
+            self.assertEqual(selected, {"convert.py", "lcpp.patch", "fix_5d_tensors.py",
+                                       "dequantize_fp8v2.py", "extract_components.py", "upload_to_hf.py"})
+
+    def test_http_authentication_and_static(self):
+        app = web_ui.Application(self.engine)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), web_ui.make_handler(app, "secret"))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        try:
+            with urlopen(url + "/") as response:
+                self.assertIn(b"Model Workshop", response.read())
+                self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
+            with self.assertRaises(HTTPError) as error:
+                urlopen(url + "/api/meta")
+            self.assertEqual(error.exception.code, 401)
+            error.exception.close()
+            request = Request(url + "/api/meta", headers={"Authorization": "Bearer secret"})
+            with urlopen(request) as response:
+                self.assertIn("groups", json.load(response))
+            request = Request(url + "/api/roots", headers={"Authorization": "Bearer secret"})
+            with urlopen(request) as response:
+                self.assertTrue(json.load(response)["roots"])
+            request = Request(url + "/api/start", data=b'{}', headers={
+                "Authorization": "Bearer secret", "Content-Type": "application/json"})
+            with self.assertRaises(HTTPError) as error:
+                urlopen(request)
+            self.assertEqual(error.exception.code, 400)
+            error.exception.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+
+if __name__ == "__main__":
+    unittest.main()
