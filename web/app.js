@@ -289,8 +289,6 @@ addFolderPicker($("hf_repo_fp8"),$("hf_dest_fp8"));
 $("start").onclick=async()=>{
   try{
   const c=collect();
-  if(c.create.some(q=>(meta.convrot_formats||[]).includes(q))&&!confirm("ConvRot safetensors export is experimental. Use original BF16/F16/F32 checkpoints and a compatible loader. INT4 can substantially reduce quality. Continue?"))return;
-    if(c.do_upload&&!confirm("Upload selected files to your configured Hugging Face repositories?"))return;
      const cleanupFormats=[...new Set([...c.create,...c.upload])].filter(q=>!c.keep.includes(q));
      if(cleanupFormats.length&&!confirm(`Selected formats not marked Keep: ${cleanupFormats.join(", ")}. Matching output files, including existing ones, may be deleted during cleanup. Continue?`))return;
     await api("/api/start",c);tasks.clear();document.title="Processing · Model Workshop";$("completion-banner").hidden=true;$("task-grid").replaceChildren();page("activity");notice("Processing started.");await poll();

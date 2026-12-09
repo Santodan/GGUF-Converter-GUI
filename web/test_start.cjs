@@ -31,5 +31,6 @@ async function check(config, expectedWarnings) {
   assert.doesNotMatch(prompts[0], /Q8_0/);
   await check({create: [], upload: ["Q8_0"], keep: []}, 1);
   await check({create: ["Q6_K"], upload: ["Q6_K"], keep: ["Q6_K"]}, 0);
+  await check({create: ["INT8_CONVROT"], upload: ["INT8_CONVROT"], keep: ["INT8_CONVROT"], do_upload: true}, 0);
   console.log("Start cleanup-warning tests passed.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

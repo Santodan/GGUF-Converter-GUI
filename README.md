@@ -12,7 +12,8 @@ Hugging Face authentication uses an explicitly entered token first, then the
 server's `HUGGING_FACE_HUB_TOKEN` environment variable, then `HF_TOKEN`.
 Leave the token field blank to use the environment for uploads and repository/folder
 discovery. Environment tokens are not sent to the browser. Restart the server after
-changing its environment variables.
+changing its environment variables. Starting a job no longer asks for experimental
+ConvRot or upload confirmation; the unchecked-Keep cleanup warning remains.
 
 **Tools & updates → Python environment** displays the running Python and lets
 you browse/select a Windows `python.exe` or Linux/RunPod Python executable

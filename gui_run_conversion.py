@@ -1255,8 +1255,6 @@ class ConverterApp:
         if any(q in CONVROT_TYPES for q in gen):
             if not TORCH_AVAILABLE:
                 return messagebox.showerror("ConvRot", "Install torch and safetensors for CPU ConvRot export.")
-            if not messagebox.askyesno("Experimental ConvRot", "Export experimental ConvRot safetensors? Use original floating-point inputs and a compatible loader. Inference quality is not yet validated."):
-                return
         if gguf_gen:
             if self.gguf_backend.get() == "stable-diffusion.cpp":
                 if not os.path.isfile(self.sd_cli_path.get()):
