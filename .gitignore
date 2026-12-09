@@ -3,6 +3,8 @@
 
 # 2. Allow the Utils folder and all its contents
 !/Utils/
+!/Deprecated/
+!/docs/
 
 # 3. Allow the specific root files you want to keep
 !/.gitignore

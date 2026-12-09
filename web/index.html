@@ -52,9 +52,9 @@
   <section class="page" id="publish" hidden>
     <p class="lead">Publish on your terms. Keep control of your local files.</p>
     <article class="card">
-      <div class="card-heading"><div><h2>Hugging Face</h2><p>Upload only the formats marked Upload. Repositories must already exist.</p></div><label class="switch"><input type="checkbox" id="do_upload">Enable publishing</label></div>
+      <div class="card-heading"><div><h2>Hugging Face</h2><p>Upload formats marked Upload. The hf CLI can create missing repositories with suitable permissions. Create private repositories beforehand.</p></div><label class="switch"><input type="checkbox" id="do_upload">Enable publishing</label></div>
       <div class="field-grid">
-        <label>Access token<input id="hf_token" type="password" autocomplete="off" placeholder="hf_… or set HF_TOKEN on server"><small>Memory only. Never saved in browser preferences.</small><button id="load-repos" type="button">Load my repositories</button><small id="repo-status" role="status"></small></label>
+        <label>Access token<input id="hf_token" type="password" autocomplete="off" placeholder="hf_… or set HUGGING_FACE_HUB_TOKEN on server"><small>Memory only. Never saved in browser preferences.</small><button id="load-repos" type="button">Load my repositories</button><small id="repo-status" role="status"></small></label>
         <label>Routing<select id="upload_mode_var"><option value="global">Shared repositories below</option><option value="custom">Custom repositories per model</option></select></label>
         <label>GGUF repository<input id="hf_repo_gguf" placeholder="username/model-GGUF"></label>
         <label>GGUF remote folder<input id="hf_dest_gguf" placeholder="Optional subfolder"></label>
@@ -75,10 +75,10 @@
       <p id="python-current"></p>
       <label>Python executable on this server<div class="input-row"><input id="python_path_var" placeholder="C:\...\python.exe or /workspace/venv/bin/python"><button id="browse-python">Browse</button><button id="check-python">Check Python</button></div></label>
       <p class="hint">Select the interpreter from your Python or virtual environment, then restart to apply it to the app and all helpers. Windows: python.exe; Linux/RunPod: bin/python or python3. Changing environments does not install packages. CPU sd.cpp conversion needs no PyTorch; FP8/ConvRot/extraction require their dependencies in this environment.</p>
-      <h3>Hugging Face publishing package</h3>
       <h3>Selected-operation dependencies</h3>
       <div class="input-row"><button id="dependencies-check">Check dependencies</button><button id="dependencies-install" disabled>Install missing dependencies</button></div>
       <p id="dependencies-results" class="hint">Start always checks required Python imports. Select formats and publishing options first. Installation uses the active Python environment; large packages such as PyTorch may take time. External executables/build tools are checked separately and are not installed with pip.</p>
+      <h3>Hugging Face publishing package</h3>
       <div class="input-row"><button id="hub-check">Check huggingface_hub</button><button id="hub-install" disabled>Install update</button></div>
       <p id="hub-results" class="hint">Check the installed version against PyPI in the active Python environment.</p>
     </article>
@@ -95,7 +95,7 @@
   <section class="page" id="activity" hidden>
     <p class="lead">Live progress, without getting in your way.</p>
     <div id="completion-banner" class="card" role="status" hidden></div>
-    <article class="card"><div class="card-heading"><h2>Task progress</h2><button id="clear-log">Clear display</button></div><p>Grey: waiting / skipped · Blue: running · Green: complete / uploaded · Red: error · Amber: cancelled</p><div id="task-grid" class="task-grid"><p class="muted">Tasks appear when processing starts.</p></div></article>
+    <article class="card"><div class="card-heading"><h2>Task progress</h2><button id="clear-log">Clear display</button></div><p>Grey: waiting / skipped · Blue: running · Dark green: completed · Lime green: uploaded · Red: error · Amber: cancelled</p><div id="task-grid" class="task-grid"><p class="muted">Tasks appear when processing starts.</p></div></article>
     <article class="card log-card"><h2>Process output</h2><pre id="logs" aria-label="Process output"></pre></article>
   </section>
   <footer><div><strong id="summary">0 models selected</strong><small id="selection-summary">Choose formats to get started</small></div><div class="footer-actions"><button id="view-activity">View activity</button><button id="stop" class="danger" disabled>Stop</button><button id="start" class="primary">Start processing →</button></div></footer>

@@ -1,3 +1,8 @@
+# Optional full conversion/publishing environment, NOT required for the browser
+# UI or CPU stable-diffusion.cpp conversion. Prefer Tools > Check dependencies
+# to install only the packages needed by your selected operations.
+# For a particular GPU build of PyTorch, follow pytorch.org installation guidance.
+torch
 safetensors
 huggingface_hub
 tqdm
@@ -6,5 +11,5 @@ numpy==1.26.4; python_version < "3.13"
 numpy>=2.1,<3; python_version >= "3.13" and python_version < "3.14"
 numpy>=2.3.3,<3; python_version >= "3.14"
 gguf
-prompt_toolkit
+# requests is retained for legacy helper compatibility.
 requests
