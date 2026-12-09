@@ -16,6 +16,56 @@ import web_ui
 
 
 class BrowserTests(unittest.TestCase):
+    def test_python_probe_and_restart_guards(self):
+        info = web_ui.python_info(sys.executable)
+        self.assertEqual(info["executable"], str(Path(sys.executable).absolute()))
+        app = web_ui.Application(self.engine)
+        app.tool_busy = True
+        with self.assertRaisesRegex(ValueError, "finish"):
+            app.request_restart({})
+        app.tool_busy = False
+        with self.assertRaisesRegex(ValueError, "executable"):
+            app.request_restart({"python_path_var": str(Path(tempfile.gettempdir()) / "no-such-python")})
+        self.assertIsNone(app.restart_requested)
+        app.request_restart({"python_path_var": sys.executable})
+        self.assertEqual(app.restart_requested, info["executable"])
+        self.assertTrue(app.tool_busy)
+
+    def test_selected_python_requires_restart_before_processing(self):
+        app = web_ui.Application(self.engine)
+        with self.assertRaisesRegex(ValueError, "Restart"):
+            app.validate({"python_path_var": "/not-the-current-environment/python"})
+
+    def test_restart_preserves_address_port_and_access_token(self):
+        import logging
+        import os
+        from unittest.mock import Mock
+        app = web_ui.Application(self.engine)
+        server = Mock()
+        server.server_port = 17860
+        server.serve_forever.side_effect = lambda: app.request_restart({})
+        previous_handlers = list(logging.getLogger().handlers)
+        try:
+            with patch.object(web_ui, "Application", return_value=app), \
+                 patch.object(web_ui, "ThreadingHTTPServer", return_value=server), \
+                 patch.object(web_ui.os, "execve") as execute, \
+                 patch.dict(os.environ, {"GGUF_UI_TOKEN": "restart-test-token"}), \
+                 patch.object(sys, "argv", ["web_ui.py", "--host", "0.0.0.0",
+                                           "--port", "17860", "--no-browser"]), \
+                 patch("sys.stdout", new=io.StringIO()):
+                web_ui.main()
+            executable, args, environment = execute.call_args.args
+            self.assertEqual(executable, str(Path(sys.executable).absolute()))
+            self.assertIn("0.0.0.0", args)
+            self.assertIn("17860", args)
+            self.assertIn("--no-browser", args)
+            self.assertEqual(environment["GGUF_UI_TOKEN"], "restart-test-token")
+            server.server_close.assert_called_once()
+        finally:
+            for handler in list(logging.getLogger().handlers):
+                if handler not in previous_handlers:
+                    logging.getLogger().removeHandler(handler)
+
     @classmethod
     def setUpClass(cls):
         cls.engine = importlib.import_module("gui_run_conversion")

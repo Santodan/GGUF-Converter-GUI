@@ -71,11 +71,16 @@
   </section>
   <section class="page" id="tools" hidden>
     <p class="lead">A small interface. Your choice of conversion engine.</p>
+    <article class="card"><h2>Python environment</h2>
+      <p id="python-current"></p>
+      <label>Python executable on this server<div class="input-row"><input id="python_path_var" placeholder="C:\...\python.exe or /workspace/venv/bin/python"><button id="browse-python">Browse</button><button id="check-python">Check Python</button></div></label>
+      <p class="hint">Select the interpreter from your Python or virtual environment, then restart to apply it to the app and all helpers. Windows: python.exe; Linux/RunPod: bin/python or python3. Changing environments does not install packages. CPU sd.cpp conversion needs no PyTorch; FP8/ConvRot/extraction require their dependencies in this environment.</p>
+    </article>
     <article class="card"><h2>stable-diffusion.cpp</h2><p>CPU conversion needs no CUDA, ROCm or Vulkan build. The managed installer includes the executable and its supporting libraries.</p>
       <label>sd-cli executable<div class="input-row"><input id="sd_cli_path" placeholder="Select an existing executable, or install below"><button id="browse-cli">Browse</button></div></label>
     </article>
     <article class="card"><h2>Updates for your selected workflow</h2><p>Checks the active backend, extraction when selected, and the uploader when publishing is enabled. Local helper files are backed up before replacement.</p>
-      <div class="input-row"><button id="check-updates" class="primary">Check for updates</button><button id="install-updates" disabled>Install checked updates</button></div><pre id="tool-results">No checks yet.</pre>
+      <div class="input-row"><button id="check-updates" class="primary">Check for updates</button><button id="install-updates" disabled>Install checked updates</button><button id="restart-app">Restart app / apply Python</button></div><pre id="tool-results">No checks yet.</pre>
       <p class="hint">Automatic sd.cpp downloads support Windows/Linux x64. Other architectures require a manual build. City96 quantizer builds still use the desktop setup.</p>
     </article>
     <article class="card"><h2>RunPod & remote use</h2><p>Run the server with <code>python web_ui.py --host 0.0.0.0 --no-browser</code>, expose HTTP port 7860, then open its HTTPS proxy URL with the private <code>#token=…</code> fragment printed in the terminal. Use pod paths such as <code>/workspace/models</code>.</p><p>No desktop, Tk, Node.js or frontend packages needed. Keep the token private: it grants access to files and tools on this server.</p></article>

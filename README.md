@@ -8,6 +8,17 @@ This tool was designed to work in both Windows and Linux environments.
 
 ## Model Workshop: lightweight browser UI
 
+**Tools & updates → Python environment** displays the running Python and lets
+you browse/select a Windows `python.exe` or Linux/RunPod Python executable
+(including virtual-environment `bin/python`). **Check Python** verifies that it
+runs; it does not install dependencies. **Restart app / apply Python** reloads
+the app and all helpers under that interpreter after updates or environment
+changes. Restarts are blocked during conversions/updates. The same port, bind
+address and access token are retained, and the browser reconnects automatically.
+Logs/task history are cleared; browser-saved selections remain. Install optional
+conversion packages in the chosen environment beforehand. If the new process
+cannot start, check the server terminal and relaunch manually.
+
 The default launcher now opens **Model Workshop**: a responsive, dark/light
 browser interface with source browsing, precision presets, per-model routing,
 Hugging Face publishing, selected-tool updates and live task/log views.

@@ -8,6 +8,7 @@ import logging
 import os
 from pathlib import Path
 import secrets
+import subprocess
 import sys
 import threading
 import urllib.request
@@ -15,6 +16,22 @@ from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 BASE = Path(__file__).resolve().parent
+
+
+def python_info(executable):
+    executable = str(Path(executable or sys.executable).expanduser().absolute())
+    if not Path(executable).is_file():
+        raise ValueError("Select a Python executable file on the server.")
+    try:
+        result = subprocess.run(
+            [executable, "-c", "import sys,json; print(json.dumps({'version':sys.version.split()[0], 'major':sys.version_info.major}))"],
+            capture_output=True, text=True, timeout=15, cwd=BASE)
+        info = json.loads(result.stdout)
+        if result.returncode or info["major"] != 3:
+            raise ValueError("Python 3 is required.")
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("Could not run this Python 3 executable. Check its path and permissions.") from exc
+    return {"executable": executable, "version": info["version"]}
 
 
 def filesystem_roots():
@@ -182,6 +199,8 @@ class Application:
         self.tool_busy = False
         self.update_plan = None
         self.installed_cli = ""
+        self.restart_requested = None
+        self.instance_id = secrets.token_hex(12)
 
     def busy(self):
         return self.tool_busy or bool(self.job and self.job.is_running)
@@ -193,10 +212,15 @@ class Application:
                 "backend_formats": {"stable-diffusion.cpp": list(self.engine.SD_GGUF_TYPES),
                                     "City96": sorted(self.engine.CITY96_GGUF_TYPES)},
                 "torch": self.engine.TORCH_AVAILABLE,
+                "python_executable": sys.executable, "python_version": sys.version.split()[0],
+                "instance_id": self.instance_id,
                 "convrot_formats": list(self.engine.CONVROT_TYPES),
                 "sd_cli_path": cli, "home": str(Path.home()), "platform": sys.platform}
 
     def validate(self, config):
+        selected = config.get("python_path_var") or sys.executable
+        if os.path.normcase(os.path.abspath(selected)) != os.path.normcase(os.path.abspath(sys.executable)):
+            raise ValueError("Restart app / apply Python in Tools before using the selected interpreter.")
         files = config.get("files", [])
         if not isinstance(files, list) or not files:
             raise ValueError("Add at least one source model.")
@@ -296,6 +320,15 @@ class Application:
                         pass
                 self.events.put(("NOTICE", "Stopping", "Waiting for the current operation to stop safely."))
 
+    def request_restart(self, config):
+        with self.lock:
+            if self.busy() or self.restart_requested:
+                raise ValueError("Wait for conversions and updates to finish before restarting.")
+            info = python_info(config.get("python_path_var"))
+            self.restart_requested = info["executable"]
+            self.tool_busy = True
+            return info
+
     def tools(self, config, install=False):
         import tool_updates
         with self.lock:
@@ -390,7 +423,7 @@ def make_handler(app, access_token):
                     if not path.is_dir():
                         path = path.parent
                     entries = [{"name": p.name, "path": str(p), "directory": p.is_dir()}
-                               for p in path.iterdir() if p.is_dir() or p.suffix.lower() in (".gguf", ".safetensors", ".ckpt", ".pt", ".exe") or p.name == "sd-cli"]
+                               for p in path.iterdir() if p.is_dir() or p.suffix.lower() in (".gguf", ".safetensors", ".ckpt", ".pt", ".exe") or p.name == "sd-cli" or (p.name.startswith("python") and os.access(p, os.X_OK))]
                     entries.sort(key=lambda p: (not p["directory"], p["name"].lower()))
                     return self.send_json(200, {"path": str(path), "parent": str(path.parent), "entries": entries[:2000]})
                 self.send_json(404, {"error": "Not found"})
@@ -407,6 +440,13 @@ def make_handler(app, access_token):
                 config = json.loads(self.rfile.read(size))
                 if not isinstance(config, dict):
                     raise ValueError("Expected an object")
+                if self.path == "/api/restart":
+                    info = app.request_restart(config)
+                    self.send_json(200, info)
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    return
+                if self.path == "/api/python":
+                    return self.send_json(200, python_info(config.get("python_path_var")))
                 if self.path == "/api/start":
                     app.start(config)
                 elif self.path == "/api/stop":
@@ -465,6 +505,20 @@ def main():
         app.stop()
     finally:
         server.server_close()
+    if app.restart_requested:
+        environment = os.environ.copy()
+        environment["GGUF_UI_TOKEN"] = token
+        python_dir = Path(app.restart_requested).parent
+        environment["PATH"] = os.pathsep.join(
+            [str(python_dir), str(python_dir / "Scripts"), environment.get("PATH", "")])
+        environment.pop("PYTHONHOME", None)
+        if (python_dir.parent / "pyvenv.cfg").is_file():
+            environment["VIRTUAL_ENV"] = str(python_dir.parent)
+        else:
+            environment.pop("VIRTUAL_ENV", None)
+        command = [app.restart_requested, "-u", str(BASE / "web_ui.py"),
+                   "--host", args.host, "--port", str(server.server_port), "--no-browser"]
+        os.execve(app.restart_requested, command, environment)
 
 
 if __name__ == "__main__":

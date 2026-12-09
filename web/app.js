@@ -193,6 +193,7 @@ function renderFormats() {
     });card.append(table);$("formats-grid").append(card);
   });
 }
+fields.push("python_path_var");
 fields.forEach(id=>$(id).addEventListener("change",()=>{
   if(id==="gguf_backend"){for(const q of Object.keys(choices))if(!compatible(q))choices[q].create=false;renderFormats();}
   if(id==="upload_mode_var")$("publish-routing").hidden=$("upload_mode_var").value!=="custom";
@@ -220,6 +221,7 @@ async function browse(path) {
         if(entry.directory)return browse(entry.path);
         if(browserMode==="models")addFile(entry.path);
         if(browserMode==="cli"){$("sd_cli_path").value=entry.path;save();$("browser").close();}
+        if(browserMode==="python"){$("python_path_var").value=entry.path;save();$("browser").close();}
       }));
     });
   }catch(e){notice(e.message);}
@@ -244,6 +246,26 @@ async function openBrowser(mode,target=null,initial="") {
 $("browser-roots").onchange=()=>{if($("browser-roots").value)browse($("browser-roots").value);};
 $("favorite-folder").onclick=()=>{if(browsing&&!favorites.includes(browsing)){favorites.push(browsing);localStorage.setItem("workshop-favorites",JSON.stringify(favorites));renderFavorites();}};
 $("browse-models").onclick=()=>openBrowser("models");$("browse-output").onclick=()=>openBrowser("output");$("browse-cli").onclick=()=>openBrowser("cli");
+$("browse-python").onclick=()=>openBrowser("python",null,$("python_path_var").value);
+$("check-python").onclick=async()=>{
+  try{const info=await api("/api/python",{python_path_var:$("python_path_var").value});notice(`Python ${info.version}: ${info.executable}. Restart to apply a changed interpreter.`);}
+  catch(e){notice(e.message);}
+};
+let restarting=false;
+$("restart-app").onclick=async()=>{
+  if(!confirm("Restart the app using the selected Python? The page will reconnect automatically. Unsaved logs and task history will be cleared."))return;
+  try{
+    await api("/api/restart",{python_path_var:$("python_path_var").value});
+    restarting=true;$("configuration").disabled=true;$("start").disabled=true;$("status").textContent="Restarting";
+    let attempts=0;
+    const reconnect=async()=>{
+      try{const next=await api("/api/meta");if(next.instance_id!==meta.instance_id){location.reload();return;}}catch{}
+      if(++attempts<60)setTimeout(reconnect,1000);
+      else{notice("Could not reconnect. Check the server terminal and restart manually if needed.");$("status").textContent="Disconnected";}
+    };
+    setTimeout(reconnect,1000);
+  }catch(e){notice(e.message);}
+};
 $("go-dir").onclick=()=>browse($("browser-path").value);$("browser-path").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();browse(e.target.value);}};
 $("close-browser").onclick=()=>$("browser").close();
 $("choose-folder").onclick=()=>{if(folderTarget)folderTarget(browsing);else {$("out_dir_var").value=browsing;save();}$("browser").close();};
@@ -311,6 +333,7 @@ function showCompletion(result){
 }
 $("completion-close").onclick=()=>{$("completion-dialog").close();page("activity");};
 async function poll(){
+  if(restarting)return;
   const data=await api("/api/state?after="+cursor);busy=data.running||data.tool_busy;
   $("configuration").disabled=busy;$("start").disabled=busy;$("stop").disabled=!data.running;$("status").textContent=data.running?"Processing":data.tool_busy?"Updating tools":"Ready";
   for(const [seq,event] of data.events){
@@ -335,6 +358,8 @@ async function init(){
     document.querySelectorAll(".repo-picker").forEach(refreshRepoPicker);
     for(const id of ["hf_dest_gguf","hf_dest_fp8"])if($(id).reloadFolders)$(id).reloadFolders();
     if(!$("sd_cli_path").value)$("sd_cli_path").value=meta.sd_cli_path;
+    if(!$("python_path_var").value)$("python_path_var").value=meta.python_executable;
+    $("python-current").textContent=`Running Python ${meta.python_version}: ${meta.python_executable}`;
     files=stored.files||[];routing=stored.routing||{};
     for(const group of meta.groups)for(const q of group)choices[q]={create:(stored.create||[]).includes(q),upload:(stored.upload||[]).includes(q),keep:stored.keep?(stored.keep.includes(q)):true};
     for(const q of Object.keys(choices))if(!compatible(q))choices[q].create=false;
