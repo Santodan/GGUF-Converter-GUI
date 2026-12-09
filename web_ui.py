@@ -205,6 +205,7 @@ class Application:
         self.installed_cli = ""
         self.restart_requested = None
         self.instance_id = secrets.token_hex(12)
+        self.hub_update = None
 
     def busy(self):
         return self.tool_busy or bool(self.job and self.job.is_running)
@@ -324,6 +325,55 @@ class Application:
                     except OSError:
                         pass
                 self.events.put(("NOTICE", "Stopping", "Waiting for the current operation to stop safely."))
+
+    def hub_tools(self, config, install=False):
+        import importlib.metadata
+        import re
+        selected = config.get("python_path_var") or sys.executable
+        if os.path.normcase(os.path.abspath(selected)) != os.path.normcase(os.path.abspath(sys.executable)):
+            raise ValueError("Apply the selected Python with Restart app before managing packages.")
+        with self.lock:
+            if self.busy():
+                raise ValueError("Another operation is running.")
+            if install and not self.hub_update:
+                raise ValueError("Check huggingface_hub for updates first.")
+            self.tool_busy = True
+        def work():
+            try:
+                if install:
+                    version = self.hub_update
+                    result = subprocess.run(
+                        [sys.executable, "-m", "pip", "install", "--upgrade", f"huggingface_hub=={version}"],
+                        capture_output=True, text=True, errors="replace", timeout=600, cwd=BASE)
+                    self.events.put(("RAW", result.stdout + result.stderr))
+                    if result.returncode:
+                        raise ValueError("pip failed. See Activity output. Check environment permissions and pip availability.")
+                    self.hub_update = None
+                    self.events.put(("HUB", f"Installed huggingface_hub {version}. Restart app to reload package imports.", False))
+                else:
+                    try:
+                        installed = importlib.metadata.version("huggingface_hub")
+                    except importlib.metadata.PackageNotFoundError:
+                        installed = None
+                    with urllib.request.urlopen("https://pypi.org/pypi/huggingface-hub/json", timeout=30) as response:
+                        data = json.load(response)
+                    latest = data["info"]["version"]
+                    if not re.fullmatch(r"\d+(?:\.\d+)+", latest):
+                        raise ValueError("Unexpected PyPI release version.")
+                    # PyPI's latest stable release; let pip enforce Python/dependency compatibility.
+                    def parts(version):
+                        return tuple(int(p) for p in version.split(".")) if version and re.fullmatch(r"\d+(?:\.\d+)+", version) else None
+                    available = installed is None or (parts(installed) is not None and parts(installed) < parts(latest))
+                    self.hub_update = latest if available else None
+                    self.events.put(("HUB", f"Active Python: {sys.executable}\nInstalled: {installed or 'not installed'}; latest on PyPI: {latest}.\n" +
+                                     ("Update available. pip will check Python/dependency compatibility." if available else "No newer stable release detected."),
+                                     available))
+            except Exception as error:
+                self.hub_update = None
+                self.events.put(("HUB", str(error), False))
+            finally:
+                self.tool_busy = False
+        threading.Thread(target=work, daemon=True).start()
 
     def request_restart(self, config):
         with self.lock:
@@ -445,6 +495,9 @@ def make_handler(app, access_token):
                 config = json.loads(self.rfile.read(size))
                 if not isinstance(config, dict):
                     raise ValueError("Expected an object")
+                if self.path in ("/api/hub-check", "/api/hub-install"):
+                    app.hub_tools(config, install=self.path == "/api/hub-install")
+                    return self.send_json(200, {"ok": True})
                 if self.path == "/api/restart":
                     info = app.request_restart(config)
                     self.send_json(200, info)

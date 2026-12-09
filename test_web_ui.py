@@ -16,6 +16,28 @@ import web_ui
 
 
 class BrowserTests(unittest.TestCase):
+    def test_hub_check_and_install_use_active_python(self):
+        import importlib.metadata
+        from types import SimpleNamespace
+        app = web_ui.Application(self.engine)
+        response = io.BytesIO(json.dumps({"info": {"version": "2.6.0"}}).encode())
+        with patch.object(web_ui.threading, "Thread", side_effect=lambda target, daemon: SimpleNamespace(start=target)), \
+             patch.object(importlib.metadata, "version", return_value="1.7.1"), \
+             patch.object(web_ui.urllib.request, "urlopen", return_value=response), \
+             patch.object(web_ui.subprocess, "run") as run:
+            app.hub_tools({})
+            self.assertEqual(app.hub_update, "2.6.0")
+            run.assert_not_called()
+            run.return_value = SimpleNamespace(returncode=0, stdout="installed", stderr="")
+            app.hub_tools({}, install=True)
+            self.assertEqual(run.call_args.args[0],
+                             [sys.executable, "-m", "pip", "install", "--upgrade", "huggingface_hub==2.6.0"])
+            self.assertIsNone(app.hub_update)
+            self.assertFalse(app.tool_busy)
+        app.tool_busy = True
+        with self.assertRaisesRegex(ValueError, "running"):
+            app.hub_tools({})
+
     def test_hf_environment_token_precedence_and_no_metadata_leak(self):
         import os
         with patch.dict(os.environ, {"HUGGING_FACE_HUB_TOKEN": "system-secret",

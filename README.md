@@ -8,6 +8,13 @@ This tool was designed to work in both Windows and Linux environments.
 
 ## Model Workshop: lightweight browser UI
 
+Tools also provides **Check huggingface_hub** (installed version versus PyPI)
+and **Install update**. Installation uses the active Python's `-m pip`, may
+upgrade required dependencies, and is blocked during other jobs. Apply a changed
+Python interpreter first. Restart after installation to reload imports.
+pip enforces release compatibility; failures appear in Activity. No package is
+updated automatically by checking.
+
 Hugging Face authentication uses an explicitly entered token first, then the
 server's `HUGGING_FACE_HUB_TOKEN` environment variable, then `HF_TOKEN`.
 Leave the token field blank to use the environment for uploads and repository/folder

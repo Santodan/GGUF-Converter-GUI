@@ -296,6 +296,15 @@ $("start").onclick=async()=>{
 };
 $("stop").onclick=async()=>{try{await api("/api/stop",{});}catch(e){notice(e.message);}};
 $("check-updates").onclick=async()=>{try{$("tool-results").textContent="Checking selected tools…";$("install-updates").disabled=true;await api("/api/check",collect());}catch(e){notice(e.message);}};
+$("hub-check").onclick=async()=>{
+  try{await api("/api/hub-check",collect());$("hub-install").disabled=true;$("hub-results").textContent="Checking PyPI…";}
+  catch(e){notice(e.message);}
+};
+$("hub-install").onclick=async()=>{
+  if(!confirm("Upgrade huggingface_hub and its required dependencies in the active Python environment? Restart afterward to reload it."))return;
+  try{await api("/api/hub-install",collect());$("hub-install").disabled=true;$("hub-results").textContent="Installing… see Activity for pip output.";}
+  catch(e){notice(e.message);}
+};
 $("install-updates").onclick=async()=>{
   if(!confirm("Download and install the checked updates? Changed helper scripts will be backed up."))return;
   try{await api("/api/install",{});$("install-updates").disabled=true;$("tool-results").textContent="Installing…";}catch(e){notice(e.message);}
@@ -342,6 +351,8 @@ async function poll(){
       const errors=event[2];$("tool-results").textContent=event[1].length?"Available updates:\n"+event[1].join("\n"):"Selected tools are up to date.";
       if(errors&&Object.keys(errors).length)$("tool-results").textContent+="\nCheck errors:\n"+JSON.stringify(errors,null,2);
       $("install-updates").disabled=!event[1].length;
+    }else if(event[0]==="HUB"){
+      $("hub-results").textContent=event[1];$("hub-install").disabled=!event[2];
     }else if(event[0]==="TOOLS"){
       $("tool-results").textContent=event[1];if(event[2]){$("sd_cli_path").value=event[2];save();}
     }
