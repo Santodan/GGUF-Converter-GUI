@@ -46,6 +46,43 @@ def resolve_hf_token(token=""):
     return (token or "").strip() or os.getenv("HUGGING_FACE_HUB_TOKEN", "").strip() or os.getenv("HF_TOKEN", "").strip()
 
 
+def required_packages(config):
+    create = config.get("create", [])
+    packages = {}
+    if any(q.startswith("FP8") or q in ("INT8_CONVROT", "INT4_CONVROT", "MODEL", "VAE", "CLIP") for q in create):
+        packages.update(torch="torch", safetensors="safetensors")
+    if config.get("gguf_backend") == "City96" and any(
+            not q.startswith("FP8") and q not in ("INT8_CONVROT", "INT4_CONVROT", "MODEL", "VAE", "CLIP") for q in create):
+        packages.update(torch="torch", safetensors="safetensors", numpy="numpy",
+                        gguf="gguf", tqdm="tqdm", sentencepiece="sentencepiece")
+    if config.get("do_upload") and config.get("upload"):
+        packages.update(huggingface_hub="huggingface_hub", tqdm="tqdm")
+    return packages
+
+
+def dependency_report(config):
+    selected = config.get("python_path_var") or sys.executable
+    if os.path.normcase(os.path.abspath(selected)) != os.path.normcase(os.path.abspath(sys.executable)):
+        raise ValueError("Apply the selected Python with Restart app before checking dependencies.")
+    packages = required_packages(config)
+    if not packages:
+        return {"required": [], "missing": [], "errors": {}}
+    code = """import importlib,json,sys
+errors={}
+for name in json.loads(sys.argv[1]):
+ try: importlib.import_module(name)
+ except Exception as error: errors[name]=str(error)
+print(json.dumps(errors))
+"""
+    result = subprocess.run([sys.executable, "-c", code, json.dumps(list(packages))],
+                            capture_output=True, text=True, errors="replace", timeout=120, cwd=BASE)
+    if result.returncode:
+        raise ValueError("Dependency probe failed: " + result.stderr[-1500:])
+    errors = json.loads(result.stdout.strip().splitlines()[-1])
+    return {"required": list(packages.values()),
+            "missing": [packages[name] for name in errors], "errors": errors}
+
+
 def huggingface_repositories(token):
     """Read identity and owned model repos; never persist or log the token."""
     token = resolve_hf_token(token)
@@ -224,6 +261,10 @@ class Application:
                 "sd_cli_path": cli, "home": str(Path.home()), "platform": sys.platform}
 
     def validate(self, config):
+        report = dependency_report(config)
+        if report["missing"]:
+            raise ValueError("Missing or broken dependencies: " + ", ".join(report["missing"]) +
+                             ". Open Tools → Check dependencies / Install missing dependencies, then restart.")
         selected = config.get("python_path_var") or sys.executable
         if os.path.normcase(os.path.abspath(selected)) != os.path.normcase(os.path.abspath(sys.executable)):
             raise ValueError("Restart app / apply Python in Tools before using the selected interpreter.")
@@ -325,6 +366,32 @@ class Application:
                     except OSError:
                         pass
                 self.events.put(("NOTICE", "Stopping", "Waiting for the current operation to stop safely."))
+
+    def dependencies(self, config, install=False):
+        with self.lock:
+            if self.busy():
+                raise ValueError("Another operation is running.")
+            self.tool_busy = True
+        def work():
+            try:
+                report = dependency_report(config)
+                if install and report["missing"]:
+                    result = subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", *report["missing"]],
+                                            capture_output=True, text=True, errors="replace", timeout=1800, cwd=BASE)
+                    self.events.put(("RAW", result.stdout + result.stderr))
+                    if result.returncode:
+                        raise ValueError("Dependency installation failed. See Activity; verify pip, permissions and Python compatibility.")
+                    report = dependency_report(config)
+                text = ("Required: " + (", ".join(report["required"]) or "none (sd.cpp CPU conversion needs no Python packages)") +
+                        "\n" + ("Missing/broken: " + ", ".join(report["missing"]) if report["missing"] else "All selected Python dependencies import successfully."))
+                if install:
+                    text += "\nRestart app to reload optional packages before processing."
+                self.events.put(("DEPENDENCIES", text, bool(report["missing"])))
+            except Exception as error:
+                self.events.put(("DEPENDENCIES", str(error), False))
+            finally:
+                self.tool_busy = False
+        threading.Thread(target=work, daemon=True).start()
 
     def hub_tools(self, config, install=False):
         import importlib.metadata
@@ -495,6 +562,9 @@ def make_handler(app, access_token):
                 config = json.loads(self.rfile.read(size))
                 if not isinstance(config, dict):
                     raise ValueError("Expected an object")
+                if self.path in ("/api/dependencies-check", "/api/dependencies-install"):
+                    app.dependencies(config, install=self.path == "/api/dependencies-install")
+                    return self.send_json(200, {"ok": True})
                 if self.path in ("/api/hub-check", "/api/hub-install"):
                     app.hub_tools(config, install=self.path == "/api/hub-install")
                     return self.send_json(200, {"ok": True})

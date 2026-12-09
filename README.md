@@ -8,6 +8,17 @@ This tool was designed to work in both Windows and Linux environments.
 
 ## Model Workshop: lightweight browser UI
 
+**Start performs a mandatory dependency preflight** for the selected operations.
+Missing or broken imports block processing with instructions. In Tools, use
+**Check dependencies**, then **Install missing dependencies** to install/upgrade
+only the required failing packages via the active Python's pip. Select your
+formats/upload options before checking. Restart afterward so the app reloads
+optional packages. CPU sd.cpp conversion requires no Python packages; FP8,
+ConvRot and extraction need PyTorch/safetensors; City96 requires its conversion
+packages; publishing requires huggingface_hub/tqdm. No GPU stack is configured
+automatically. External sd-cli/City96 binaries and build prerequisites remain
+separate checks. Package installation can be large and requires network access.
+
 Tools also provides **Check huggingface_hub** (installed version versus PyPI)
 and **Install update**. Installation uses the active Python's `-m pip`, may
 upgrade required dependencies, and is blocked during other jobs. Apply a changed

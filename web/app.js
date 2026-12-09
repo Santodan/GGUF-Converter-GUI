@@ -300,6 +300,15 @@ $("hub-check").onclick=async()=>{
   try{await api("/api/hub-check",collect());$("hub-install").disabled=true;$("hub-results").textContent="Checking PyPI…";}
   catch(e){notice(e.message);}
 };
+$("dependencies-check").onclick=async()=>{
+  try{await api("/api/dependencies-check",collect());$("dependencies-install").disabled=true;$("dependencies-results").textContent="Checking selected operations…";}
+  catch(e){notice(e.message);}
+};
+$("dependencies-install").onclick=async()=>{
+  if(!confirm("Install missing or broken required packages in the active Python? PyTorch can be a large download. Restart the app afterward."))return;
+  try{await api("/api/dependencies-install",collect());$("dependencies-install").disabled=true;$("dependencies-results").textContent="Installing dependencies… see Activity when pip finishes.";}
+  catch(e){notice(e.message);}
+};
 $("hub-install").onclick=async()=>{
   if(!confirm("Upgrade huggingface_hub and its required dependencies in the active Python environment? Restart afterward to reload it."))return;
   try{await api("/api/hub-install",collect());$("hub-install").disabled=true;$("hub-results").textContent="Installing… see Activity for pip output.";}
@@ -351,6 +360,8 @@ async function poll(){
       const errors=event[2];$("tool-results").textContent=event[1].length?"Available updates:\n"+event[1].join("\n"):"Selected tools are up to date.";
       if(errors&&Object.keys(errors).length)$("tool-results").textContent+="\nCheck errors:\n"+JSON.stringify(errors,null,2);
       $("install-updates").disabled=!event[1].length;
+    }else if(event[0]==="DEPENDENCIES"){
+      $("dependencies-results").textContent=event[1];$("dependencies-install").disabled=!event[2];
     }else if(event[0]==="HUB"){
       $("hub-results").textContent=event[1];$("hub-install").disabled=!event[2];
     }else if(event[0]==="TOOLS"){

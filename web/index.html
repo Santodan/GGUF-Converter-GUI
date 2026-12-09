@@ -76,6 +76,9 @@
       <label>Python executable on this server<div class="input-row"><input id="python_path_var" placeholder="C:\...\python.exe or /workspace/venv/bin/python"><button id="browse-python">Browse</button><button id="check-python">Check Python</button></div></label>
       <p class="hint">Select the interpreter from your Python or virtual environment, then restart to apply it to the app and all helpers. Windows: python.exe; Linux/RunPod: bin/python or python3. Changing environments does not install packages. CPU sd.cpp conversion needs no PyTorch; FP8/ConvRot/extraction require their dependencies in this environment.</p>
       <h3>Hugging Face publishing package</h3>
+      <h3>Selected-operation dependencies</h3>
+      <div class="input-row"><button id="dependencies-check">Check dependencies</button><button id="dependencies-install" disabled>Install missing dependencies</button></div>
+      <p id="dependencies-results" class="hint">Start always checks required Python imports. Select formats and publishing options first. Installation uses the active Python environment; large packages such as PyTorch may take time. External executables/build tools are checked separately and are not installed with pip.</p>
       <div class="input-row"><button id="hub-check">Check huggingface_hub</button><button id="hub-install" disabled>Install update</button></div>
       <p id="hub-results" class="hint">Check the installed version against PyPI in the active Python environment.</p>
     </article>

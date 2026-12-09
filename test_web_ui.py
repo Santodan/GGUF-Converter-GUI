@@ -16,6 +16,17 @@ import web_ui
 
 
 class BrowserTests(unittest.TestCase):
+    def test_selected_dependencies_and_mandatory_preflight(self):
+        self.assertEqual(web_ui.required_packages({"create": ["Q6_K"]}), {})
+        self.assertEqual(set(web_ui.required_packages({"create": ["INT8_CONVROT"]})),
+                         {"torch", "safetensors"})
+        self.assertIn("gguf", web_ui.required_packages({"gguf_backend": "City96", "create": ["Q6_K"]}))
+        self.assertIn("huggingface_hub", web_ui.required_packages({"do_upload": True, "upload": ["Q6_K"]}))
+        with patch.object(web_ui, "dependency_report",
+                          return_value={"missing": ["torch"], "required": ["torch"], "errors": {}}):
+            with self.assertRaisesRegex(ValueError, "Install missing"):
+                web_ui.Application(self.engine).validate({"create": ["INT8_CONVROT"]})
+
     def test_hub_check_and_install_use_active_python(self):
         import importlib.metadata
         from types import SimpleNamespace
