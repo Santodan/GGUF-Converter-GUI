@@ -359,6 +359,7 @@ async function init(){
     for(const id of ["hf_dest_gguf","hf_dest_fp8"])if($(id).reloadFolders)$(id).reloadFolders();
     if(!$("sd_cli_path").value)$("sd_cli_path").value=meta.sd_cli_path;
     if(!$("python_path_var").value)$("python_path_var").value=meta.python_executable;
+    if(meta.hf_environment_token)$("hf_token").placeholder="Using server environment token (leave blank to use it)";
     $("python-current").textContent=`Running Python ${meta.python_version}: ${meta.python_executable}`;
     files=stored.files||[];routing=stored.routing||{};
     for(const group of meta.groups)for(const q of group)choices[q]={create:(stored.create||[]).includes(q),upload:(stored.upload||[]).includes(q),keep:stored.keep?(stored.keep.includes(q)):true};

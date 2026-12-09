@@ -8,6 +8,12 @@ This tool was designed to work in both Windows and Linux environments.
 
 ## Model Workshop: lightweight browser UI
 
+Hugging Face authentication uses an explicitly entered token first, then the
+server's `HUGGING_FACE_HUB_TOKEN` environment variable, then `HF_TOKEN`.
+Leave the token field blank to use the environment for uploads and repository/folder
+discovery. Environment tokens are not sent to the browser. Restart the server after
+changing its environment variables.
+
 **Tools & updates → Python environment** displays the running Python and lets
 you browse/select a Windows `python.exe` or Linux/RunPod Python executable
 (including virtual-environment `bin/python`). **Check Python** verifies that it

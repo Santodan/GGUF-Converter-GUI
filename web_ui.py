@@ -42,11 +42,15 @@ def filesystem_roots():
     return [p for p in ("/", "/workspace", "/mnt", "/media") if Path(p).is_dir()]
 
 
+def resolve_hf_token(token=""):
+    return (token or "").strip() or os.getenv("HUGGING_FACE_HUB_TOKEN", "").strip() or os.getenv("HF_TOKEN", "").strip()
+
+
 def huggingface_repositories(token):
     """Read identity and owned model repos; never persist or log the token."""
-    token = token.strip() or os.environ.get("HF_TOKEN", "")
+    token = resolve_hf_token(token)
     if not token:
-        raise ValueError("Enter a Hugging Face token or set HF_TOKEN.")
+        raise ValueError("Enter a Hugging Face token or set HUGGING_FACE_HUB_TOKEN (or HF_TOKEN).")
     def get(path):
         request = urllib.request.Request("https://huggingface.co" + path,
             headers={"Authorization": "Bearer " + token, "User-Agent": "Model-Workshop"})
@@ -66,7 +70,7 @@ def huggingface_folders(token, repo):
     import re
     if not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("Select a repository in username/name format.")
-    token = token.strip() or os.environ.get("HF_TOKEN", "")
+    token = resolve_hf_token(token)
     prefix = "https://huggingface.co/api/models/" + quote(repo, safe="/") + "/tree/"
     url = prefix + "main?recursive=true&limit=1000"
     folders = set()
@@ -212,6 +216,7 @@ class Application:
                 "backend_formats": {"stable-diffusion.cpp": list(self.engine.SD_GGUF_TYPES),
                                     "City96": sorted(self.engine.CITY96_GGUF_TYPES)},
                 "torch": self.engine.TORCH_AVAILABLE,
+                "hf_environment_token": bool(resolve_hf_token()),
                 "python_executable": sys.executable, "python_version": sys.version.split()[0],
                 "instance_id": self.instance_id,
                 "convrot_formats": list(self.engine.CONVROT_TYPES),
@@ -266,9 +271,9 @@ class Application:
                 raise ValueError("Install the upload helper through Tools first.")
             if not self.engine.try_load_uploader():
                 raise ValueError("Upload dependencies are missing; install huggingface_hub and tqdm.")
-            if not config.get("hf_token") and not os.getenv("HF_TOKEN"):
-                raise ValueError("Enter a Hugging Face token or set HF_TOKEN.")
-            config["hf_token"] = config.get("hf_token") or os.getenv("HF_TOKEN", "")
+            config["hf_token"] = resolve_hf_token(config.get("hf_token"))
+            if not config["hf_token"]:
+                raise ValueError("Enter a Hugging Face token or set HUGGING_FACE_HUB_TOKEN (or HF_TOKEN).")
         for key, values, default in [
             ("out_mode_var", ("flat", "folder", "custom"), "flat"),
             ("upload_mode_var", ("global", "custom"), "global"),

@@ -16,6 +16,18 @@ import web_ui
 
 
 class BrowserTests(unittest.TestCase):
+    def test_hf_environment_token_precedence_and_no_metadata_leak(self):
+        import os
+        with patch.dict(os.environ, {"HUGGING_FACE_HUB_TOKEN": "system-secret",
+                                    "HF_TOKEN": "fallback-secret"}):
+            self.assertEqual(web_ui.resolve_hf_token(), "system-secret")
+            self.assertEqual(web_ui.resolve_hf_token(" explicit-secret "), "explicit-secret")
+            metadata = web_ui.Application(self.engine).metadata()
+            self.assertTrue(metadata["hf_environment_token"])
+            self.assertNotIn("system-secret", json.dumps(metadata))
+            with patch.dict(os.environ, {"HUGGING_FACE_HUB_TOKEN": ""}):
+                self.assertEqual(web_ui.resolve_hf_token(), "fallback-secret")
+
     def test_python_probe_and_restart_guards(self):
         info = web_ui.python_info(sys.executable)
         self.assertEqual(info["executable"], str(Path(sys.executable).absolute()))
