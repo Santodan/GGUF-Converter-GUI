@@ -52,7 +52,7 @@ def quantize(weight, bits, h=None):
     rows, width = weight.shape
     packed_width = width // 2 if bits == 4 else width
     output = torch.empty((rows, packed_width), dtype=torch.int8)
-    scales = torch.empty(rows, dtype=torch.float32)
+    scales = torch.empty((rows, 1), dtype=torch.float32)
     limit = 7 if bits == 4 else 127
     # Bound floating-point temporaries rather than expanding the whole matrix.
     chunk_rows = max(1, (16 * 1024 * 1024) // (width * 4))
@@ -63,9 +63,9 @@ def quantize(weight, bits, h=None):
         rotated = (block.reshape(-1, 256) @ h).reshape(block.shape)
         if not torch.isfinite(rotated).all():
             raise ValueError("Rotation produced non-finite weights.")
-        scale = rotated.abs().amax(dim=1) / limit
+        scale = rotated.abs().amax(dim=1, keepdim=True) / limit
         scale = torch.where(scale > 0, scale, torch.ones_like(scale))
-        q = (rotated / scale[:, None]).round().clamp(-limit, limit).to(torch.int8)
+        q = (rotated / scale).round().clamp(-limit, limit).to(torch.int8)
         if bits == 4:
             # Signed two's-complement nibbles: even columns low, odd columns high.
             q = ((q[:, 0::2].to(torch.int16) & 15) |

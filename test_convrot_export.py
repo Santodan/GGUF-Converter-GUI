@@ -33,6 +33,7 @@ class ConvRotTests(unittest.TestCase):
                 q, scale = exporter.quantize(w, bits)
                 self.assertEqual(q.dtype, torch.int8)
                 self.assertEqual(tuple(q.shape), (3, 256 if bits == 4 else 512))
+                self.assertEqual(tuple(scale.shape), (3, 1))
                 if bits == 4:
                     packed = q.to(torch.int16)
                     lo, hi = packed & 15, (packed >> 4) & 15
@@ -40,8 +41,8 @@ class ConvRotTests(unittest.TestCase):
                     decoded = torch.stack((signed(lo), signed(hi)), dim=-1).reshape(3, 512)
                 else:
                     decoded = q
-                restored = decoded.float() * scale[:, None]
-                self.assertTrue(((restored - rotated).abs() <= scale[:, None] * 0.501 + 1e-6).all())
+                restored = decoded.float() * scale
+                self.assertTrue(((restored - rotated).abs() <= scale * 0.501 + 1e-6).all())
                 self.assertTrue((restored[0] == 0).all())
 
     def test_checkpoint_schema_preservation_and_no_overwrite(self):
@@ -61,7 +62,7 @@ class ConvRotTests(unittest.TestCase):
                     self.assertEqual(conf["format"], format_name)
                     self.assertTrue(conf["convrot"])
                     self.assertEqual(conf["convrot_groupsize"], 256)
-                    self.assertEqual(result.get_tensor(prefix + "weight_scale").shape, (4,))
+                    self.assertEqual(result.get_tensor(prefix + "weight_scale").shape, (4, 1))
                     self.assertEqual(result.get_tensor(prefix + "weight").shape,
                                      (4, 128 if kind == "INT4_CONVROT" else 256))
                     torch.testing.assert_close(result.get_tensor("video_embedder.weight"),
